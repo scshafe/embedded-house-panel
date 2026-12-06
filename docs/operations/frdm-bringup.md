@@ -391,6 +391,35 @@ from the vendor image, not closed gates: no profile key changed and
   board powered off (ARRIVAL-10 as written), and check its OUT on the meter
   before it goes on J18-12. After a reboot the pad is muxed to pwm1 again
   and needs the mux write above before ARRIVAL-11 can see the pin.
+- ARRIVAL-10 done again with the replacement PIR (2026-12-06 UTC, owner):
+  wired to J18-2, J18-6 and J18-12. The board was powered up after the wiring
+  (booted 01:07:34Z; one failed unit, `imx8-isp`, as before the PIR work).
+  Not stated by the owner, so not known: whether the board was off while he
+  wired it, and whether he metered OUT first. The wiring photo is still owed.
+  The board has no network since this boot (`eth0` and `eth1` without
+  carrier); everything below went over the serial console.
+- The replacement PIR and J18-12 both work; the first PIR was the fault. The
+  pad mux was written to `0x0` again at 01:12:36Z (`0x30330018`, `0x1`
+  before, runtime only) and the live view started at 01:12:55Z. A logger
+  beside it sampled the pad status register 20 times a second
+  (`frdm-gate-pir/20261206T011255Z-live-view-logger/`): level 0 at rest, and
+  two high pulses, 01:35:33.37Z to 01:35:37.04Z (3.67 s) and 05:53:26.89Z to
+  05:53:31.90Z (5.01 s), with no other change in 4 h 40 min. The owner
+  reports "the motion sensor is working" (2026-12-05, his words). So the PIR
+  is active high and idles low on this pin.
+- ARRIVAL-11's own record is still due. The logger is not the gate script, so
+  there is no `frdm_pir_edge_capture.sh` record with `edges_observed` `pass`
+  and the `PIR_ACTIVE_LEVEL` candidate yet. It needs one timed window with
+  the live view stopped: still, then a walk past. ARRIVAL-14 waits for it.
+- Prepared, not applied (2026-12-06): the project overlay rendered with the
+  seven candidate values (`J18-12`, 3300, `gpio1`, 1,
+  `MX8MP_IOMUXC_GPIO1_IO01__GPIO1_IO01`, `high`, `pwm1`) and merged on the
+  host into the vendor panel DTB from the factory backup (`3c0e0466…5438`),
+  giving `imx8mp-frdm-bhp-panel.dtb` (84958 B, `960fab32…81bb`) under
+  `pir-overlay-prep-20261206/`. Against the vendor DTB it adds the
+  `bhp-presence-pir` gpio-keys node and its pin group and disables `pwm1`,
+  which no node uses; nothing else differs. Writing it to the boot partition
+  and booting it are owner-gated and have not been asked for yet.
 - ARRIVAL-12 onward otherwise: not started. ARRIVAL-15 is the NXP firmware
   decision.
 
