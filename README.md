@@ -243,6 +243,9 @@ The current scaffold and every hardware-evidence gate remain unchanged.
 
 ## Decisions intentionally still open
 
+Everything waiting on the owner, with what to do and what it unblocks, is in
+[docs/OWNER-QUEUE.md](docs/OWNER-QUEUE.md).
+
 - Exact FRDM board variant, display cable, PIR part, and wiring.
 - The NXP licence for the IW612 Wi-Fi firmware at its pinned tag
   (`lf-6.12.49-2.2.0`, licence v63). The owner accepted `firmware-imx` (v58)

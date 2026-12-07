@@ -420,8 +420,10 @@ from the vendor image, not closed gates: no profile key changed and
   `bhp-presence-pir` gpio-keys node and its pin group and disables `pwm1`,
   which no node uses; nothing else differs. Writing it to the boot partition
   and booting it are owner-gated and have not been asked for yet.
-- ARRIVAL-12 onward otherwise: not started. ARRIVAL-15 is the NXP firmware
-  decision.
+- ARRIVAL-12 onward otherwise: not started. ARRIVAL-15 is done for
+  `firmware-imx` (ADR 0016); the IW612 firmware's licence at its pinned tag is
+  still open. Every open owner step is in the
+  [owner queue](../OWNER-QUEUE.md).
 
 **Health check (2026-10-05, read-only).** `make verify-board`
 (`scripts/deploy/frdm_board_health.sh`, the hardware gate; captures
