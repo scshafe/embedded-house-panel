@@ -39,8 +39,13 @@ states are `unknown`, `day`, and `night`. System states are `starting`,
 | not detected, no prior detection | `absent` | `suspended` | configured off output | suspended |
 
 The exact grace deadline is absent. A wall clock moving backward relative to a
-remembered presence instant is an explicit error. An error from the presence
-device is never interpreted as absence.
+remembered presence instant is an explicit error in `PanelPolicy`. The
+supervisor does not let it end the daemon: before evaluating the policy it
+re-anchors the remembered instant to the new time and logs the warning
+`clock_moved_backward_reanchored` (with `PANEL_SUPERVISOR.CLOCK_MOVED_BACKWARD`
+and both times). The grace period then restarts, so a step back can only keep
+the panel lit longer, never darken it early. An error from the presence device
+is never interpreted as absence.
 
 The production supervisor also owns PIR debounce and wake-rate policy. It will
 apply an explicitly configured monotonic debounce rule to raw ordered presence
@@ -340,16 +345,29 @@ instead of immediately sleeping again.
 The capture-closure gate runs after the rate-limit wait and before every
 suspend-state write, so a refused closure is a failed suspend request. The
 backoff controls a new suspend request after a successful suspend write has
-returned and resume recomputation still finds the room absent. A failed suspend
-write is not retried: retryable and nonretryable suspend adapter errors both
-remain fatal so an unproven power transition cannot become an implicit loop.
+returned and resume recomputation still finds the room absent.
+
+A failed suspend request with suspend enabled is handled by its error:
+- **Retryable** (a refused capture closure, `EBUSY`, `EAGAIN`, `EINTR`): the
+  system stays awake with the outputs already applied, which for absence are
+  the dark suspended mode. The warning `suspend_refused_staying_awake` names
+  the cause. No new suspend request is made until the same retry backoff has
+  passed on the steady clock; polls in between keep reading presence and log
+  `suspend_deferred`. A return of presence clears the wait. This is an
+  explicit, logged and rate-limited retry, not an implicit loop.
+- **Nonretryable** (any other error): fatal, as before.
+
+`PanelSupervisor` takes the retry interval as an optional constructor
+argument; without it every suspend failure is fatal, which is how the
+simulation and the default test fixture run.
 This implemented resuspend backoff is one state guard, not the complete planned
 PIR debounce and attributed wake-rate policy described above.
 
 Except for the explicitly classified initial clock-readiness wait and the
-explicit degraded presentation outcomes above, the daemon exits on every
-operational failure. Backlight writes, structured-log writes, and rejected
-suspend writes remain fatal. The daemon does not silently turn a hard failure
+explicit degraded presentation outcomes, the backward clock step and the
+retryable suspend refusal above, the daemon exits on every operational failure.
+Backlight writes, structured-log writes, and nonretryable suspend failures
+remain fatal. The daemon does not silently turn a hard failure
 into absence, day, night, a guessed brightness, or a different suspend mode.
 All operations and failures use the repository's canonical
 `bhp::StructuredLogger`, typed `Result<T>`, and causal `SupervisorError` chain.

@@ -38,6 +38,7 @@
         {"file": "panel_supervisor/tests/panel_supervisor_test.cpp", "function": "retryable_untrusted_startup_clock_can_be_retried_without_intermediate_output", "needle": "SystemClockUntrusted"},
         {"file": "panel_supervisor/tests/panel_supervisor_test.cpp", "function": "safety_blank_turns_off_a_lit_backlight_after_runtime_clock_failure", "needle": "ClockReadFailed"},
         {"file": "panel_supervisor/tests/panel_policy_test.cpp", "function": "backward_clock_returns_typed_clock_error", "needle": "ClockMovedBackward"},
+        {"file": "panel_supervisor/tests/panel_supervisor_test.cpp", "function": "backward_clock_step_reanchors_presence_instead_of_failing", "needle": "clock_moved_backward_reanchored"},
         {"file": "simulator/scenarios/clock-untrusted.json", "function": null, "needle": "\"lifecycle\": \"clock_untrusted\""}
       ],
       "real_lexinet_evidence": [],
@@ -78,6 +79,8 @@
         {"file": "panel_supervisor/tests/capture_closure_test.cpp", "function": "terminator_signals_only_the_exact_broker_uid", "needle": "SIGKILL"},
         {"file": "panel_supervisor/tests/panel_supervisor_test.cpp", "function": "explicitly_failed_presentation_still_reaches_suspend_with_zero_brightness", "needle": "suspend"},
         {"file": "panel_supervisor/tests/panel_supervisor_test.cpp", "function": "rejected_suspend_request_remains_a_fatal_cycle_error", "needle": "SuspendRequestFailed"},
+        {"file": "panel_supervisor/tests/panel_supervisor_test.cpp", "function": "refused_suspend_keeps_the_system_awake_and_defers_the_retry", "needle": "suspend_refused_staying_awake"},
+        {"file": "panel_supervisor/tests/panel_supervisor_test.cpp", "function": "nonretryable_suspend_failure_stays_fatal_with_a_retry_interval", "needle": "SuspendRequestFailed"},
         {"file": "panel_supervisor/tests/rate_limited_stop_aware_suspend_test.cpp", "function": "stop_request_suppresses_configured_suspend_call", "needle": "request_suspend"},
         {"file": "panel_supervisor/tests/sysfs_suspend_test.cpp", "function": "unconfirmed_selection_fails_closed", "needle": "MemSleepSelectionFailed"},
         {"file": "scripts/sim/tests/test_capture_closure_matrix.py", "function": "test_plan_covers_every_gate_outcome_and_starts_and_ends_closed", "needle": "CAPTURE_TERMINATION_UNAVAILABLE"}

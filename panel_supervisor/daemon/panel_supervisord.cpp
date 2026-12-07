@@ -21,6 +21,7 @@
 #include "bhp/structured_log_level.h"
 #include "bhp/structured_logger.h"
 
+#include <chrono>
 #include <cstdint>
 #include <algorithm>
 #include <exception>
@@ -311,9 +312,15 @@ int run_daemon(bhp::StructuredLogger &logger)
 	SystemClock clock;
 	RateLimitedStopAwareSuspend stop_aware_suspend(
 		verified_suspend, *stop_controller, config.suspend_retry_backoff());
+	// A refused suspend (open capture, busy kernel) keeps the board awake and is
+	// retried after the same backoff that spaces suspend writes.
+	const std::optional<std::chrono::milliseconds> suspend_refusal_retry =
+		config.suspend_mode() == SuspendMode::Disabled
+			? std::nullopt
+			: std::optional<std::chrono::milliseconds>(config.suspend_retry_backoff());
 	PanelSupervisor supervisor(config.supervisor_config(), PanelPolicy{}, effective_presence,
 				   clock, solar_calculator, backlight, notifier,
-				   stop_aware_suspend, logger);
+				   stop_aware_suspend, logger, suspend_refusal_retry);
 
 	logger.log(bhp::StructuredLogLevel::info, "daemon_started", "panel-supervisord-startup",
 		   {{"poll_interval_milliseconds", std::to_string(config.poll_interval().count())},

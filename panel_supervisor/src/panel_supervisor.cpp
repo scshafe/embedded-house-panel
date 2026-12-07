@@ -26,6 +26,12 @@ long long elapsed_milliseconds(const std::chrono::steady_clock::time_point start
 
 std::string bool_string(const bool value) { return value ? "true" : "false"; }
 
+long long epoch_milliseconds(const std::chrono::system_clock::time_point time_point)
+{
+	return std::chrono::duration_cast<std::chrono::milliseconds>(time_point.time_since_epoch())
+		.count();
+}
+
 std::map<std::string, std::string> port_error_context(const char *event, const char *operation)
 {
 	return {{"event", event}, {"operation", operation}};
@@ -192,10 +198,12 @@ PanelSupervisor::PanelSupervisor(SupervisorConfig config, PanelPolicy policy,
 				 PresenceSource &presence_source, Clock &clock,
 				 SolarCalculator &solar_calculator, Backlight &backlight,
 				 UiModeNotifier &ui_mode_notifier, Suspend &suspend,
-				 bhp::StructuredLogger &logger)
+				 bhp::StructuredLogger &logger,
+				 const std::optional<std::chrono::milliseconds> suspend_refusal_retry)
     : config_(std::move(config)), policy_(std::move(policy)), presence_source_(presence_source),
       clock_(clock), solar_calculator_(solar_calculator), backlight_(backlight),
-      ui_mode_notifier_(ui_mode_notifier), suspend_(suspend), logger_(logger)
+      ui_mode_notifier_(ui_mode_notifier), suspend_(suspend), logger_(logger),
+      suspend_refusal_retry_(suspend_refusal_retry)
 {
 }
 
@@ -333,6 +341,33 @@ Result<PanelState> PanelSupervisor::recompute(const SupervisorEvent event,
 	if (!log_result) {
 		state_.system_state = SystemState::Faulted;
 		return Result<PanelState>::failure(log_result.error());
+	}
+
+	// A wall clock stepped behind the remembered presence instant (an NTP or RTC
+	// correction) re-anchors that instant to now instead of ending the daemon. The
+	// grace period then restarts, so the step can only keep the panel lit longer,
+	// never darken it early. The policy itself still refuses a backward clock.
+	if (state_.last_presence_detected_at.has_value() &&
+	    observed_at < state_.last_presence_detected_at.value()) {
+		try {
+			logger_.log(bhp::StructuredLogLevel::warn, "clock_moved_backward_reanchored",
+				    trace_id,
+				    {{"degraded", "true"},
+				     {"error_code", std::string(to_string(ErrorCode::ClockMovedBackward))},
+				     {"event", event_name},
+				     {"last_presence_detected_at_epoch_ms",
+				      std::to_string(epoch_milliseconds(
+					      state_.last_presence_detected_at.value()))},
+				     {"observed_at_epoch_ms",
+				      std::to_string(epoch_milliseconds(observed_at))}});
+		} catch (...) {
+			state_.system_state = SystemState::Faulted;
+			return Result<PanelState>::failure(SupervisorError(
+				ErrorCode::StructuredLogWriteFailed,
+				"Failed to log the re-anchored presence time after a backward clock step",
+				{{"event", event_name}}));
+		}
+		state_.last_presence_detected_at = observed_at;
 	}
 
 	const PolicyObservation observation{presence_result.value(), solar_result.value(),
@@ -556,7 +591,15 @@ Result<PanelState> PanelSupervisor::recompute(const SupervisorEvent event,
 		}
 	}
 
-	if (decision.request_suspend) {
+	SystemState reached_system_state = decision.target_system_state;
+	const bool suspend_deferred =
+		decision.request_suspend && suspend_retry_not_before_.has_value() &&
+		std::chrono::steady_clock::now() < suspend_retry_not_before_.value();
+	if (suspend_deferred) {
+		// A refused suspend is retried only after its interval; the outputs above
+		// already show the suspended mode, and the system stays awake meanwhile.
+		reached_system_state = SystemState::Active;
+	} else if (decision.request_suspend) {
 		const auto suspend_started_at = std::chrono::steady_clock::now();
 		auto suspend_result =
 			invoke_adapter([this]() { return suspend_.request_suspend(); }, "suspend",
@@ -576,7 +619,35 @@ Result<PanelState> PanelSupervisor::recompute(const SupervisorEvent event,
 				state_.system_state = SystemState::Faulted;
 				return Result<PanelState>::failure(log_result.error());
 			}
-			return fail_cycle(trace_id, event, error);
+			if (!suspend_refusal_retry_.has_value() || !error.retryable()) {
+				return fail_cycle(trace_id, event, error);
+			}
+			suspend_retry_not_before_ =
+				std::chrono::steady_clock::now() + suspend_refusal_retry_.value();
+			reached_system_state = SystemState::Active;
+			try {
+				logger_.log(bhp::StructuredLogLevel::warn, "suspend_refused_staying_awake",
+					    trace_id,
+					    {{"brightness_percent",
+					      std::to_string(state_.applied_brightness_percent.value_or(0))},
+					     {"cause_error_code",
+					      error.cause() != nullptr
+						      ? std::string(to_string(error.cause()->code()))
+						      : std::string("none")},
+					     {"degraded", "true"},
+					     {"error_code", std::string(to_string(error.code()))},
+					     {"event", event_name},
+					     {"retry_after_milliseconds",
+					      std::to_string(suspend_refusal_retry_.value().count())}});
+			} catch (...) {
+				state_.system_state = SystemState::Faulted;
+				return Result<PanelState>::failure(SupervisorError(
+					ErrorCode::StructuredLogWriteFailed,
+					"Failed to log a refused suspend that keeps the system awake",
+					{{"event", event_name}}));
+			}
+		} else {
+			suspend_retry_not_before_.reset();
 		}
 		log_result = log_external_call(trace_id, "suspend", "request_suspend",
 					       elapsed_milliseconds(suspend_started_at), true);
@@ -586,7 +657,11 @@ Result<PanelState> PanelSupervisor::recompute(const SupervisorEvent event,
 		}
 	}
 
-	state_.system_state = decision.target_system_state;
+	if (decision.target_system_state != SystemState::Suspended) {
+		// Presence returned: a later absence asks for suspend without waiting.
+		suspend_retry_not_before_.reset();
+	}
+	state_.system_state = reached_system_state;
 	try {
 		logger_.log(bhp::StructuredLogLevel::info, "panel_state_recomputed", trace_id,
 			    {{"brightness_percent",
@@ -600,7 +675,8 @@ Result<PanelState> PanelSupervisor::recompute(const SupervisorEvent event,
 			     {"requested_brightness_percent",
 			      std::to_string(decision.brightness_percent)},
 			     {"solar_state", std::string(to_string(decision.solar_state))},
-			     {"system_state", std::string(to_string(decision.target_system_state))},
+			     {"suspend_deferred", bool_string(suspend_deferred)},
+			     {"system_state", std::string(to_string(reached_system_state))},
 			     {"ui_mode", std::string(to_string(decision.ui_mode))}});
 	} catch (const std::exception &) {
 		state_.system_state = SystemState::Faulted;
