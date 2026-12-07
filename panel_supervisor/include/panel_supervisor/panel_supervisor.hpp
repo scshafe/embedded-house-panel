@@ -14,6 +14,7 @@
 
 #include "bhp/structured_logger.h"
 
+#include <chrono>
 #include <map>
 #include <optional>
 #include <string>
@@ -28,12 +29,19 @@ public:
 	 *
 	 * Every referenced dependency must outlive this object. The constructor does
 	 * no I/O; start, poll, and resume return all operational failures explicitly.
+	 *
+	 * With suspend_refusal_retry set, a retryable suspend failure (a refused
+	 * capture closure, or a busy kernel) keeps the system awake with the outputs
+	 * already applied, and no new suspend request is made until that interval has
+	 * passed on the steady clock. Without it, every suspend failure is a failed
+	 * cycle. A nonretryable suspend failure is always a failed cycle.
 	 */
 	PanelSupervisor(SupervisorConfig config, PanelPolicy policy,
 			PresenceSource &presence_source, Clock &clock,
 			SolarCalculator &solar_calculator, Backlight &backlight,
 			UiModeNotifier &ui_mode_notifier, Suspend &suspend,
-			bhp::StructuredLogger &logger);
+			bhp::StructuredLogger &logger,
+			std::optional<std::chrono::milliseconds> suspend_refusal_retry = std::nullopt);
 
 	PanelSupervisor(const PanelSupervisor &) = delete;
 	PanelSupervisor &operator=(const PanelSupervisor &) = delete;
@@ -84,6 +92,8 @@ private:
 	bhp::StructuredLogger &logger_;
 	PanelState state_;
 	std::optional<PresentationCommitted> last_committed_presentation_;
+	std::optional<std::chrono::milliseconds> suspend_refusal_retry_;
+	std::optional<std::chrono::steady_clock::time_point> suspend_retry_not_before_;
 };
 
 } // namespace house_panel::supervisor

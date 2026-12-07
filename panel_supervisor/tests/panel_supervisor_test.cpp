@@ -247,11 +247,13 @@ private:
 };
 
 struct SupervisorFixture {
-	SupervisorFixture()
+	explicit SupervisorFixture(
+		std::optional<std::chrono::milliseconds> suspend_refusal_retry = std::nullopt)
 	    : logger("panel_supervisor_test", log_output), backlight(calls),
 	      ui_mode_notifier(calls), suspend(calls),
 	      supervisor(test_fixture::valid_config().value(), PanelPolicy{}, presence_source,
-			 clock, solar_calculator, backlight, ui_mode_notifier, suspend, logger)
+			 clock, solar_calculator, backlight, ui_mode_notifier, suspend, logger,
+			 suspend_refusal_retry)
 	{
 	}
 
@@ -763,6 +765,120 @@ bool rejected_suspend_request_remains_a_fatal_cycle_error()
 	return true;
 }
 
+SupervisorError nonretryable_error(const std::string &adapter_name)
+{
+	return SupervisorError(ErrorCode::AdapterUnavailable,
+			       "Test adapter is explicitly and permanently unavailable",
+			       {{"adapter", adapter_name}}, false);
+}
+
+bool refused_suspend_keeps_the_system_awake_and_defers_the_retry()
+{
+	SupervisorFixture fixture(std::chrono::hours(1));
+	fixture.suspend.failure = unavailable_error("fake_suspend");
+	const auto start_result = fixture.supervisor.start("refused-suspend-start");
+
+	TEST_REQUIRE(start_result.has_value());
+	TEST_REQUIRE(start_result.value().system_state == SystemState::Active);
+	TEST_REQUIRE(start_result.value().notified_ui_mode == UiMode::Suspended);
+	TEST_REQUIRE(fixture.backlight.applied_brightness ==
+		     test_fixture::kSuspendedBrightnessPercent);
+	TEST_REQUIRE(fixture.suspend.request_count == 1);
+	TEST_REQUIRE(fixture.log_output.str().find("suspend_refused_staying_awake") !=
+		     std::string::npos);
+
+	fixture.suspend.failure.reset();
+	fixture.clock.current_time += std::chrono::minutes(1);
+	const auto poll_result = fixture.supervisor.poll("refused-suspend-poll");
+	TEST_REQUIRE(poll_result.has_value());
+	TEST_REQUIRE(poll_result.value().system_state == SystemState::Active);
+	TEST_REQUIRE(fixture.suspend.request_count == 1);
+	TEST_REQUIRE(fixture.log_output.str().find("\"suspend_deferred\":\"true\"") !=
+		     std::string::npos);
+	return true;
+}
+
+bool refused_suspend_is_requested_again_after_its_interval()
+{
+	SupervisorFixture fixture(std::chrono::milliseconds(0));
+	fixture.suspend.failure = unavailable_error("fake_suspend");
+	TEST_REQUIRE(fixture.supervisor.start("refused-suspend-retry-start").has_value());
+	TEST_REQUIRE(fixture.suspend.request_count == 1);
+
+	fixture.suspend.failure.reset();
+	fixture.clock.current_time += std::chrono::seconds(1);
+	const auto poll_result = fixture.supervisor.poll("refused-suspend-retry-poll");
+	TEST_REQUIRE(poll_result.has_value());
+	TEST_REQUIRE(poll_result.value().system_state == SystemState::Suspended);
+	TEST_REQUIRE(fixture.suspend.request_count == 2);
+	return true;
+}
+
+bool nonretryable_suspend_failure_stays_fatal_with_a_retry_interval()
+{
+	SupervisorFixture fixture(std::chrono::milliseconds(0));
+	fixture.suspend.failure = nonretryable_error("fake_suspend");
+	const auto result = fixture.supervisor.start("nonretryable-suspend");
+
+	TEST_REQUIRE(!result.has_value());
+	TEST_REQUIRE(result.error().code() == ErrorCode::SuspendRequestFailed);
+	TEST_REQUIRE(fixture.supervisor.state().system_state == SystemState::Faulted);
+	TEST_REQUIRE(fixture.backlight.applied_brightness == 0);
+	return true;
+}
+
+bool presence_clears_a_deferred_suspend_retry()
+{
+	SupervisorFixture fixture(std::chrono::hours(1));
+	fixture.suspend.failure = unavailable_error("fake_suspend");
+	TEST_REQUIRE(fixture.supervisor.start("deferral-clear-start").has_value());
+	TEST_REQUIRE(fixture.suspend.request_count == 1);
+	fixture.suspend.failure.reset();
+
+	fixture.presence_source.detected = true;
+	fixture.clock.current_time += std::chrono::seconds(1);
+	const auto present = fixture.supervisor.poll("deferral-clear-present");
+	TEST_REQUIRE(present.has_value());
+	TEST_REQUIRE(present.value().presence_state == PresenceState::Present);
+
+	fixture.presence_source.detected = false;
+	fixture.clock.current_time += test_fixture::kGracePeriod + std::chrono::seconds(1);
+	const auto absent = fixture.supervisor.poll("deferral-clear-absent");
+	TEST_REQUIRE(absent.has_value());
+	TEST_REQUIRE(absent.value().system_state == SystemState::Suspended);
+	TEST_REQUIRE(fixture.suspend.request_count == 2);
+	return true;
+}
+
+bool backward_clock_step_reanchors_presence_instead_of_failing()
+{
+	SupervisorFixture fixture;
+	fixture.presence_source.detected = true;
+	fixture.solar_calculator.solar_state = SolarState::Day;
+	TEST_REQUIRE(fixture.supervisor.start("backward-clock-start").has_value());
+
+	fixture.presence_source.detected = false;
+	fixture.clock.current_time -= std::chrono::hours(1);
+	const auto result = fixture.supervisor.poll("backward-clock-poll");
+
+	TEST_REQUIRE(result.has_value());
+	TEST_REQUIRE(result.value().presence_state == PresenceState::GracePeriod);
+	TEST_REQUIRE(result.value().system_state == SystemState::Active);
+	TEST_REQUIRE(result.value().last_presence_detected_at == fixture.clock.current_time);
+	TEST_REQUIRE(fixture.suspend.request_count == 0);
+	TEST_REQUIRE(fixture.log_output.str().find("clock_moved_backward_reanchored") !=
+		     std::string::npos);
+	TEST_REQUIRE(fixture.log_output.str().find("PANEL_SUPERVISOR.CLOCK_MOVED_BACKWARD") !=
+		     std::string::npos);
+
+	fixture.clock.current_time += test_fixture::kGracePeriod;
+	const auto later = fixture.supervisor.poll("backward-clock-later");
+	TEST_REQUIRE(later.has_value());
+	TEST_REQUIRE(later.value().system_state == SystemState::Suspended);
+	TEST_REQUIRE(fixture.suspend.request_count == 1);
+	return true;
+}
+
 bool safety_backlight_blank_writes_only_exact_zero_and_wraps_failure()
 {
 	SupervisorFixture fixture;
@@ -888,7 +1004,7 @@ using TestFunction = bool (*)();
 int main()
 {
 	using namespace house_panel::supervisor;
-	const std::array<std::pair<std::string_view, TestFunction>, 29> tests{{
+	const std::array<std::pair<std::string_view, TestFunction>, 34> tests{{
 		{"resume_reacquires_all_inputs_and_applies_fresh_night_state",
 		 resume_reacquires_all_inputs_and_applies_fresh_night_state},
 		{"resume_while_still_absent_requests_suspend_again",
@@ -937,6 +1053,15 @@ int main()
 		 failed_active_backlight_preserves_successful_ui_notification},
 		{"rejected_suspend_request_remains_a_fatal_cycle_error",
 		 rejected_suspend_request_remains_a_fatal_cycle_error},
+		{"refused_suspend_keeps_the_system_awake_and_defers_the_retry",
+		 refused_suspend_keeps_the_system_awake_and_defers_the_retry},
+		{"refused_suspend_is_requested_again_after_its_interval",
+		 refused_suspend_is_requested_again_after_its_interval},
+		{"nonretryable_suspend_failure_stays_fatal_with_a_retry_interval",
+		 nonretryable_suspend_failure_stays_fatal_with_a_retry_interval},
+		{"presence_clears_a_deferred_suspend_retry", presence_clears_a_deferred_suspend_retry},
+		{"backward_clock_step_reanchors_presence_instead_of_failing",
+		 backward_clock_step_reanchors_presence_instead_of_failing},
 		{"safety_backlight_blank_writes_only_exact_zero_and_wraps_failure",
 		 safety_backlight_blank_writes_only_exact_zero_and_wraps_failure},
 		{"safety_blank_turns_off_a_lit_backlight_after_runtime_clock_failure",
