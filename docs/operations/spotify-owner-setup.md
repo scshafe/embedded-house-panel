@@ -2,8 +2,9 @@
 
 <!-- @canonical spotify-owner-setup -->
 
-**Status (2026-11-07):** ready for the owner. Nothing here has been done
-yet. These are the owner's steps for
+**Status (2026-11-07; amended 2026-12-07):** Part 1 is done (see the end of
+this page); Parts 2 and 3 wait for the owner
+([owner queue](../OWNER-QUEUE.md), A1). These are the owner's steps for
 [ADR 0013](../decisions/0013-keep-a-spotify-refresh-token-on-the-panel.md):
 - create the Spotify developer app;
 - sign the panel in once;
