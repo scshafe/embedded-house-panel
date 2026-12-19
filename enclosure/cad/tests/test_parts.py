@@ -88,6 +88,11 @@ class PrintedPartsTest(unittest.TestCase):
         big = parts.Printed("big", "test", parts.block((-150, 200, -60), (150, 210, -59)), [])
         self.assertIn("CAD.BED_FIT", codes([big]))
 
+    def test_height_is_independent_of_bed_width(self) -> None:
+        for height in (299, 301):
+            post = parts.Printed("post", "test", parts.block((200, 200, 0), (210, 210, height)), [])
+            self.assertEqual("CAD.BED_FIT" in codes([post]), height > 300)
+
 
 if __name__ == "__main__":
     unittest.main()

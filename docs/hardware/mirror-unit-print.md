@@ -27,6 +27,19 @@ Wi-Fi antenna. `make verify` runs it whenever the CAD venv exists.
 
 ## Print the templates first
 
+Plan for the [QIDI Plus5](https://qidi3d.com/pages/qidi-plus5-techspecs)
+with a 0.4 mm nozzle and PETG. Select the matching QIDI Studio preset
+and import the oriented meshes at 100% in mm. The 320 × 320 × 300 mm
+volume excludes a 9 × 13 mm patch at the lower left with the cutter fitted.
+The CAD check reserves 14 mm on each side for a centred part. Preview the
+whole first layer, including any brim, clear of that patch. This check is
+per part, not a multi-part plate layout.
+
+Run the templates before the large plates. The 198.8 × 216.4 × 50 mm
+front shell fits in one piece; centre it on its own plate after confirming
+the templates. Record the CAD revision, slicer version, PETG profile and
+measured offsets with the fit results. No physical fit is assumed.
+
 `frdm_template` and `panel_template` are 1.2 mm frames that take a few
 minutes each. They check the guessed hole positions before about 10 hours
 of plastic go into the large parts.

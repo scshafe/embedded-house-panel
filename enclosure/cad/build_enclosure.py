@@ -119,10 +119,10 @@ def solid_check(layout: model.Layout, built: list[printed_parts.Printed]) -> lis
         if item.kind == "hardware":
             continue
         size = _bbox(oriented(item)).size
-        if size[0] > bed_x - 2 * margin or size[1] > bed_y - 2 * margin or size[2] > max(bed_x, bed_y):
+        if size[0] > bed_x - 2 * margin or size[1] > bed_y - 2 * margin or size[2] > layout.printer.max_height:
             findings.append(Finding("CAD.BED_FIT", item.id,
-                                    f"{size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} on a {bed_x:.0f} x {bed_y:.0f} "
-                                    f"bed with {margin:.0f} mm margins"))
+                                    f"{size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} in a {bed_x:.0f} x {bed_y:.0f} "
+                                    f"x {layout.printer.max_height:.0f} mm volume with {margin:.0f} mm XY margins"))
     zones = [shape.world.grown(layout.clearances.rf_metal) for shape in layout.shapes() if shape.kind == "rf_keepout"]
     for item in built:
         for fastener in item.fasteners:
