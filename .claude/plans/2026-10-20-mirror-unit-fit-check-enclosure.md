@@ -33,9 +33,10 @@ mounting stay in the packaging plan's Steps 5 and 6.
    OpenCascade kernel and exports STEP, STL and 3MF. It runs in a
    hash-locked venv under `.build/enclosure/`, created from
    `enclosure/requirements.txt`. Nothing is installed system-wide.
-3. **A 256 × 256 mm bed and PETG (owner, 2026-10-20).** PETG, not PLA, for
-   a warm, humid room. Every printed part must fit the bed with a 5 mm
-   margin.
+3. **QIDI Plus5 and PETG (updated 2026-12-19).** Replace the initial
+   256 × 256 mm assumption with the [Plus5 print plan](../../docs/hardware/mirror-unit-print.md):
+   320 × 320 × 300 mm, 14 mm XY design margins to clear the cutter zone.
+   Keep PETG for the warm, humid room.
 4. **"Schematics" means the harness plus the layout (owner, 2026-10-20).**
    Every cable has its two connectors, its mated plug body, its section, its
    minimum bend radius, its length and its route through the unit. The fit

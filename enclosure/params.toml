@@ -15,9 +15,12 @@
 schema_version = 1
 
 [printer]
-# Owner, 2026-10-20.
-bed = [256.0, 256.0]
-margin = 5.0
+# QIDI Plus5, vendor dimensions: https://qidi3d.com/pages/qidi-plus5-techspecs
+bed = [320.0, 320.0]
+max_height = 300.0
+# Design allowance: a centred 292 mm square clears the lower-left 9 x 13 mm
+# cutter exclusion. Check actual brim and support paths in the slicer.
+margin = 14.0
 material = "PETG"
 
 [clearance]

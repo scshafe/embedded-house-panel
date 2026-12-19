@@ -71,7 +71,7 @@ Its install is written and merged but has never run on the board.
 | U2 | **An inline USB-C PD meter for J2** | The power records (FRDM-GATE-POWER) | none | same |
 | U3 | **Gate-board parts and the DMA45-8 speaker** | The mirror unit | none | [speaker and gate](hardware/mirror-unit-speaker-and-gate.md), "Bill of materials" |
 | U4 | **Build the gate board on perfboard**, then the Step 3 bench checks | The mirror unit; KiCad layout later | U3 | same, "Build form" and "Step 3 bench checks" |
-| U5 | **Fit-check enclosure:** templates and calipers, then print and assemble | The enclosure | none | `.claude/plans/2026-10-20-mirror-unit-fit-check-enclosure.md` Steps 5–6 |
+| U5 | **[Plus5 fit check](hardware/mirror-unit-print.md):** PETG templates and calipers, then print and assemble | The enclosure | none | `.claude/plans/2026-10-20-mirror-unit-fit-check-enclosure.md` Steps 5–6 |
 
 ## 6. On the PC
 

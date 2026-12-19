@@ -165,6 +165,7 @@ class Printer:
     bed: tuple[float, float]
     margin: float
     material: str
+    max_height: float
 
 
 @dataclass(frozen=True)
@@ -387,7 +388,8 @@ def load(path: Path) -> Layout:
     printer_table = _require(data, "printer", "params")
     bed = _vector(_require(printer_table, "bed", "printer"), "printer.bed", 2)
     printer = Printer((bed[0], bed[1]), _number(printer_table.get("margin", 5.0), "printer.margin"),
-                      str(_require(printer_table, "material", "printer")))
+                      str(_require(printer_table, "material", "printer")),
+                      _number(printer_table.get("max_height", max(bed)), "printer.max_height", positive=True))
     clearance_table = _require(data, "clearance", "params")
     clearances = Clearances(*(_number(_require(clearance_table, key, "clearance"), f"clearance.{key}")
                               for key in ("part", "cable", "rf_metal", "mic_to_speaker")))
