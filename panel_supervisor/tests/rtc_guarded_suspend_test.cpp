@@ -1,8 +1,10 @@
+#include "panel_supervisor/activity_gate_suspend.hpp"
 #include "panel_supervisor/error_code.hpp"
 #include "panel_supervisor/rtc_guarded_suspend.hpp"
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -43,6 +45,7 @@ struct World {
 	bool fail_wakeup_count_write = false;
 	bool fail_wake_irq_read = false;
 	std::string rtc_wake = "enabled";
+	std::function<void()> on_arm = [] {};
 	std::vector<std::pair<std::string, std::string>> writes;
 
 	std::vector<std::string> alarm_writes() const
@@ -103,8 +106,10 @@ struct World {
 			}
 			if (invalid_arm_readback) {
 				wakealarm = "invalid";
+				on_arm();
 				return Result<void>::success();
 			}
+			on_arm();
 			const auto seconds = std::stoull(value.substr(1));
 			wakealarm = std::to_string(epoch + seconds) + "\n";
 			alarm_irq = "yes";
@@ -112,6 +117,12 @@ struct World {
 		};
 		return result;
 	}
+};
+
+class FakePresence final : public PresenceSource {
+public:
+	Result<bool> presence_detected() override { return Result<bool>::success(value); }
+	bool value = false;
 };
 
 class FakeSuspend final : public Suspend {
@@ -290,6 +301,40 @@ bool disabled_rtc_wake_and_post_resume_read_failure_inhibit_retry()
 	return true;
 }
 
+bool activity_injected_after_rtc_arm_vetoes_without_power_write()
+{
+	World world;
+	FakePresence sensor;
+	std::optional<ActivityPresenceSource::Clock::time_point> touch;
+	ActivityPresenceSource::Clock::time_point now;
+	int touch_polls = 0;
+	ActivityPresenceSource activity(sensor, [&] { return touch; }, std::chrono::seconds(300), "", {},
+	                                [&] { return now; }, [&] {
+		                                ++touch_polls;
+		                                return Result<void>::success();
+	                                });
+	FakeSuspend inner(world);
+	std::ostringstream output;
+	bhp::StructuredLogger logger("test", output);
+	auto guard = RtcGuardedSuspend::create(inner, config(), logger, world.ports(), &activity);
+	TEST_REQUIRE(guard.has_value());
+	ActivityGateSuspend gate(activity, *guard.value(), logger, guard.value().get());
+	world.on_arm = [&] { touch = now; };
+	now = ActivityPresenceSource::Clock::time_point(std::chrono::seconds(301));
+	auto result = gate.request_suspend();
+	TEST_REQUIRE(!result);
+	TEST_REQUIRE(result.error().code() == ErrorCode::SuspendRequestFailed);
+	TEST_REQUIRE(inner.calls == 0);
+	TEST_REQUIRE(world.alarm_writes() == std::vector<std::string>({"+120", "0"}));
+	for (const auto &[path, value] : world.writes) {
+		TEST_REQUIRE(path != kWakeupCount);
+	}
+	TEST_REQUIRE(touch_polls >= 1);
+	auto present = activity.presence_detected();
+	TEST_REQUIRE(present.has_value() && present.value());
+	return true;
+}
+
 bool invalid_configuration_is_rejected_before_any_io()
 {
 	World world;
@@ -314,7 +359,7 @@ using TestFunction = bool (*)();
 int main()
 {
 	using namespace house_panel::supervisor;
-	const std::array<std::pair<std::string_view, TestFunction>, 8> tests{{
+	const std::array<std::pair<std::string_view, TestFunction>, 9> tests{{
 		{"existing alarm", existing_alarm_is_preserved_and_suspend_is_refused},
 		{"PIR wake and cleanup", verified_pir_wake_cleans_only_the_owned_alarm},
 		{"invalid arm readback", invalid_arm_readback_prevents_the_inner_suspend},
@@ -322,6 +367,7 @@ int main()
 		{"changed alarm expiry", changed_alarm_expiry_is_preserved_without_a_clear_or_retry},
 		{"wakeup_count refusal", wakeup_count_refusal_prevents_the_inner_suspend},
 		{"RTC wake and resume failures", disabled_rtc_wake_and_post_resume_read_failure_inhibit_retry},
+		{"activity after RTC arm", activity_injected_after_rtc_arm_vetoes_without_power_write},
 		{"invalid configuration", invalid_configuration_is_rejected_before_any_io},
 	}};
 	for (const auto &[name, test] : tests) {

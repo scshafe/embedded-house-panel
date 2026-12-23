@@ -156,9 +156,12 @@ The production slice includes:
 - `ActivityPresenceSource` and `ActivityGateSuspend`, the optional shared
   activity deadline and final veto. The source starts its monotonic deadline at
   process start, resets it only for real motion or retained touch timestamps,
-  and always acquires the real sensor even during maintenance. The gate runs
-  after capture closure and immediately before the RTC decorator, so late
-  activity prevents the inner power write. Policy grace is zero in this mode.
+  and always acquires the real sensor even during maintenance. The gate captures
+  `wakeup_count` before evaluating activity, rechecks live activity including
+  maintenance and bounded queued touch/PIR again after RTC arming, and only
+  then allows the same snapshot to be written. A veto returns a retryable error,
+  never a fake suspend success, so resume handling is not invoked and no `mem`
+  write occurs. Policy grace is zero in this mode.
 - `FileHeldPresenceSource`, the legacy optional runtime maintenance hold for
   configurations without an activity deadline. It is not used by the activity
   source, which has its own sensor-checking maintenance behavior.
@@ -383,12 +386,13 @@ backoff waits immediately interruptible. SIGINT/SIGTERM disables any new
 suspend write during the final resume and lets the foreground process exit
 instead of immediately sleeping again.
 
-The capture-closure gate runs after the rate-limit wait, then the final
-activity gate rechecks motion, retained touch activity and maintenance before
-the RTC decorator. A late activity vetoes the request instead of sleeping.
-No alarm is armed until every earlier check has passed; its fresh readback and
-RTC wake state are verified before the optional `wakeup_count` handshake and
-inner state write. The existing backoff then spaces requests. RTC/unattributed
+The capture-closure gate runs after the rate-limit wait. The activity gate
+then captures `wakeup_count`, checks current activity, and only invokes the RTC
+decorator if inactivity has expired. After arming, a second live activity check
+includes maintenance and bounded queued touch/PIR acquisition. Only the exact
+snapshot captured before the first veto is written back to the kernel; a veto
+or failed check cleans only the owned alarm and returns an error without a real
+suspend or resume. The existing backoff spaces requests. RTC/unattributed
 recovery additionally holds further requests until new motion and keeps the
 display dark. Verified live motion resets the activity deadline and restores
 presentation promptly, so recovery cannot leave the application stuck off.

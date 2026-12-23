@@ -388,14 +388,16 @@ def verify_motion(seconds: int) -> dict:
     device = Path(health['path'])
     descriptor = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
     asserted = released = 0
+    seen_assertion = False
+    seen_release = False
     record = struct.Struct('=qqHHi')
     deadline = time.monotonic() + seconds
 
     def completed_proof() -> dict | None:
-        if asserted < 1 or released < 1:
+        if not seen_assertion or not seen_release:
             return None
         irq_after = irq_observation(MOTION_IRQ_LABEL)['count']
-        if irq_after <= irq_before:
+        if irq_after - irq_before < 2:
             return None
         epoch_after = rtc_health()
         if epoch_after <= epoch_before:
@@ -429,9 +431,19 @@ def verify_motion(seconds: int) -> dict:
                 raise BenchError('BENCH.MOTION_EVENT_READ_FAILED')
             for offset in range(0, len(data), record.size):
                 _, _, event_type, code, value = record.unpack(data[offset:offset + record.size])
+                if event_type == 0 and code == 0:
+                    raise BenchError('BENCH.MOTION_STREAM_DROPPED')
+                if seen_release:
+                    continue
                 if event_type == 5 and code == 0x0b and value == 1:
+                    if seen_assertion:
+                        raise BenchError('BENCH.MOTION_EVENT_ORDER_INVALID')
+                    seen_assertion = True
                     asserted += 1
                 elif event_type == 5 and code == 0x0b and value == 0:
+                    if not seen_assertion:
+                        raise BenchError('BENCH.MOTION_EVENT_ORDER_INVALID')
+                    seen_release = True
                     released += 1
                 proof = completed_proof()
                 if proof is not None:

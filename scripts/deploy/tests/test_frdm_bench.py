@@ -464,6 +464,47 @@ class MotionTest(BoardCase):
         self.assertEqual((proof['asserted'], proof['released'], proof['irq_delta']), (1, 1, 2))
         self.assertTrue((self.prefix/'run/house-panel/motion-proof.json').is_file())
 
+    def assert_motion_stream_rejected(self, events: bytes, code: str, irq_count: int = 102) -> None:
+        health = {'path': '/dev/input/event9', 'state': False, 'irq': {'count': 100}}
+        for name, value in (
+                ('motion_device', mock.Mock(return_value=health)),
+                ('rtc_health', mock.Mock(return_value=100)),
+                ('irq_observation', mock.Mock(return_value={'count': irq_count})),
+                ('boot_id', mock.Mock(return_value='boot'))):
+            patcher = mock.patch.object(self.board, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for name, value in (
+                ('open', mock.Mock(return_value=99)),
+                ('close', mock.Mock()),
+                ('read', mock.Mock(return_value=events)),
+                ('monotonic', mock.Mock(side_effect=[0, 0, 0.5, 1.1]))):
+            target = self.board.os if name != 'monotonic' else self.board.time
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        select = mock.patch.object(self.board.select, 'select', side_effect=[([99], [], []), ([], [], [])])
+        select.start()
+        self.addCleanup(select.stop)
+        with self.assertRaisesRegex(self.board.BenchError, code):
+            self.board.verify_motion(1)
+        self.assertFalse((self.prefix/'run/house-panel/motion-proof.json').exists())
+
+    def test_release_before_assertion_is_rejected(self) -> None:
+        record = struct.Struct('=qqHHi')
+        events = record.pack(0, 0, 5, 0x0b, 0) + record.pack(0, 0, 5, 0x0b, 1)
+        self.assert_motion_stream_rejected(events, 'MOTION_EVENT_ORDER_INVALID')
+
+    def test_dropped_motion_stream_is_rejected(self) -> None:
+        record = struct.Struct('=qqHHi')
+        events = record.pack(0, 0, 5, 0x0b, 1) + record.pack(0, 0, 0, 0, 0)
+        self.assert_motion_stream_rejected(events, 'MOTION_STREAM_DROPPED')
+
+    def test_irq_delta_below_two_is_rejected(self) -> None:
+        record = struct.Struct('=qqHHi')
+        events = record.pack(0, 0, 5, 0x0b, 1) + record.pack(0, 0, 5, 0x0b, 0)
+        self.assert_motion_stream_rejected(events, 'MOTION_EVENTS_REQUIRED', irq_count=101)
+
     def test_verify_motion_disconnect_cannot_write_a_proof(self) -> None:
         health = {'path': '/dev/input/event9', 'state': False, 'irq': {'count': 100}}
         for name, value in (

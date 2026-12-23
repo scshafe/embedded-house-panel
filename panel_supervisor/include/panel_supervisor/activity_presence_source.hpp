@@ -22,11 +22,12 @@ public:
 	                       std::chrono::seconds inactivity,
 	                       std::string maintenance_path = {},
 	                       std::function<void(bool)> on_maintenance_change = {},
-	                       std::function<Clock::time_point()> now = [] { return Clock::now(); })
+	                       std::function<Clock::time_point()> now = [] { return Clock::now(); },
+	                       std::function<Result<void>()> poll_touch = {})
 	    : inner_(inner), last_touch_(std::move(last_touch)), inactivity_(inactivity),
 	      maintenance_path_(std::move(maintenance_path)),
 	      on_maintenance_change_(std::move(on_maintenance_change)), now_(std::move(now)),
-	      last_activity_(now_())
+	      poll_touch_(std::move(poll_touch)), last_activity_(now_())
 	{
 	}
 
@@ -46,6 +47,10 @@ public:
 
 	[[nodiscard]] Result<bool> inactivity_expired()
 	{
+		if (poll_touch_) {
+			auto touched = poll_touch_();
+			if (!touched) return Result<bool>::failure(touched.error());
+		}
 		auto present = presence_detected();
 		if (!present) return Result<bool>::failure(present.error());
 		return Result<bool>::success(!present.value());
@@ -83,6 +88,7 @@ private:
 	std::string maintenance_path_;
 	std::function<void(bool)> on_maintenance_change_;
 	std::function<Clock::time_point()> now_;
+	std::function<Result<void>()> poll_touch_;
 	Clock::time_point last_activity_;
 	bool previous_maintenance_ = false;
 };

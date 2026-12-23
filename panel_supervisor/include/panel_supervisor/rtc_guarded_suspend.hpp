@@ -1,5 +1,6 @@
 #pragma once
 
+#include "panel_supervisor/activity_presence_source.hpp"
 #include "panel_supervisor/suspend.hpp"
 
 #include "bhp/structured_logger.h"
@@ -35,15 +36,20 @@ class RtcGuardedSuspend final : public Suspend {
 public:
 	[[nodiscard]] static Result<std::unique_ptr<RtcGuardedSuspend>>
 	create(Suspend &inner, RtcGuardedSuspendConfig config, bhp::StructuredLogger &logger,
-	       RtcGuardedSuspendPorts ports = {});
+	       RtcGuardedSuspendPorts ports = {}, ActivityPresenceSource *final_activity = nullptr);
 
-	/** Performs IRQ, RTC wake, alarm, epoch and optional wakeup_count reads only. */
+	/** Performs IRQ, RTC wake, alarm and epoch reads only. */
 	[[nodiscard]] Result<void> check_readiness();
+	/** Captures, but does not write, the current kernel wakeup_count value. */
+	[[nodiscard]] Result<std::string> capture_wakeup_count();
+	void set_wakeup_count_snapshot(std::string snapshot) { prepared_wakeup_count_ = std::move(snapshot); }
+	void set_final_activity(ActivityPresenceSource *activity) { final_activity_ = activity; }
 	[[nodiscard]] Result<void> request_suspend() override;
 
 private:
 	RtcGuardedSuspend(Suspend &inner, RtcGuardedSuspendConfig config,
-	                  bhp::StructuredLogger &logger, RtcGuardedSuspendPorts ports);
+	                  bhp::StructuredLogger &logger, RtcGuardedSuspendPorts ports,
+	                  ActivityPresenceSource *final_activity);
 
 	Result<void> clear_owned_alarm() noexcept;
 	Result<void> refuse_recovery_hold();
@@ -52,6 +58,8 @@ private:
 	RtcGuardedSuspendConfig config_;
 	bhp::StructuredLogger &logger_;
 	RtcGuardedSuspendPorts ports_;
+	ActivityPresenceSource *final_activity_ = nullptr;
+	std::optional<std::string> prepared_wakeup_count_;
 	bool alarm_armed_ = false;
 	std::optional<std::uint64_t> owned_expiry_;
 	bool recovery_hold_ = false;

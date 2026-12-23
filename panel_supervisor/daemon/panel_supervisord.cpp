@@ -315,6 +315,10 @@ int run_daemon(bhp::StructuredLogger &logger)
 			[&logger](const bool active) {
 				logger.log(bhp::StructuredLogLevel::info, "maintenance_presence_hold_changed",
 				           "panel-supervisord-maintenance", {{"active", active ? "true" : "false"}});
+			},
+			[] { return std::chrono::steady_clock::now(); },
+			[&touch_runtime] {
+				return touch_runtime ? touch_runtime->poll_observations() : Result<void>::success();
 			});
 	}
 	std::optional<FileHeldPresenceSource> maintenance_presence;
@@ -330,7 +334,9 @@ int run_daemon(bhp::StructuredLogger &logger)
 		? static_cast<PresenceSource &>(*activity_presence)
 		: maintenance_presence ? static_cast<PresenceSource &>(*maintenance_presence) : policy_presence;
 	if (activity_presence) {
-		activity_gate = std::make_unique<ActivityGateSuspend>(*activity_presence, motion_suspend, logger);
+		if (rtc_guard) rtc_guard->set_final_activity(&*activity_presence);
+		activity_gate = std::make_unique<ActivityGateSuspend>(*activity_presence, motion_suspend, logger,
+		                                                      rtc_guard.get());
 	}
 	Suspend &activity_suspend = activity_gate ? static_cast<Suspend &>(*activity_gate) : motion_suspend;
 	// Capture closure completes before the final activity and RTC checks. Only an exact,

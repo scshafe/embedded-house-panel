@@ -49,10 +49,11 @@ With `presence_mode: motion`:
   not add a second grace interval: policy grace is zero. Touch timestamps are
   retained after release and through presentation waits, and motion resets the
   same deadline. `awake` and `touch_presence_seconds` are rejected in this mode.
-- After the deadline, capture closure completes before a final activity and
-  maintenance recheck. Only then does the supervisor arm and verify the RTC
-  guard, complete the kernel `wakeup_count` handshake when supported, and write
-  deep `mem`. Late activity vetoes the request instead of sleeping.
+- After the deadline, capture closure completes and `wakeup_count` is captured
+  before the first activity veto. After RTC arming, another live check includes
+  maintenance and bounded queued touch/PIR evidence. Only the same snapshot is
+  written back before deep `mem`. Late activity vetoes with an error, cleans
+  only the owned alarm, and does not claim a real suspend or resume.
 - The RTC guard refuses a pre-existing alarm, compares its owned expiry before
   clearing, preserves a different alarm, and treats fired/empty as safe.
   `rtc_fallback_seconds` defaults to 3600. RTC or unattributed wake inhibits
@@ -187,10 +188,12 @@ python3 -I /tmp/bhp-bench-motion/bench_board.py verify-motion 30
 Stay clear initially and wait for the `motion_listening` cue, then walk past
 the sensor and allow the assertion to release. The command resolves the real
 input dynamically and writes a bounded proof only under `/run/house-panel`.
-A clean assert/release pair with matching IRQ progress and an advancing RTC
-completes immediately instead of waiting for the full window. The listening
-window may be up to 24 hours with bounded memory; disconnects, partial events,
-missing edges, or an inactive RTC never pass. It does not grab the input, use
+One ordered assertion followed by release, at least two IRQ edges, and an
+advancing RTC completes immediately instead of waiting for the full window.
+A release before an assertion or a dropped stream is never accepted. The
+listening window may be up to 24 hours with bounded memory; disconnects,
+partial events, missing edges, or an inactive RTC never pass. It does not grab
+the input, use
 the simulator, suspend, or change persistent configuration.
 
 `install` refuses motion mode without fresh proof for the current boot. The

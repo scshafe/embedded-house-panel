@@ -48,6 +48,8 @@ int main()
 	if (!guard) return fail("guard_create", guard.error());
 	auto readiness = guard.value()->check_readiness();
 	if (!readiness) return fail("guard_readiness", readiness.error());
+	auto snapshot = guard.value()->capture_wakeup_count();
+	if (!snapshot) return fail("wakeup_count_snapshot", snapshot.error());
 	std::cout << "{\"result\":\"read_only_motion_rtc_readiness_pass\"}\n";
 	return 0;
 }

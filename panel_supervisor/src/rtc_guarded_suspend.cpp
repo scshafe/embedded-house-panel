@@ -187,7 +187,7 @@ bool valid_label(const std::string &label)
 
 Result<std::unique_ptr<RtcGuardedSuspend>> RtcGuardedSuspend::create(
 	Suspend &inner, RtcGuardedSuspendConfig config, bhp::StructuredLogger &logger,
-	RtcGuardedSuspendPorts ports)
+	RtcGuardedSuspendPorts ports, ActivityPresenceSource *final_activity)
 {
 	std::map<std::string, std::string> invalid;
 	if (config.rtc_wakealarm_path != "/sys/class/rtc/rtc0/wakealarm") {
@@ -225,12 +225,15 @@ Result<std::unique_ptr<RtcGuardedSuspend>> RtcGuardedSuspend::create(
 	if (!ports.read_text) ports.read_text = read_text_file;
 	if (!ports.write_text) ports.write_text = write_rtc_text;
 	return Result<std::unique_ptr<RtcGuardedSuspend>>::success(
-		std::unique_ptr<RtcGuardedSuspend>(new RtcGuardedSuspend(inner, std::move(config), logger, std::move(ports))));
+		std::unique_ptr<RtcGuardedSuspend>(new RtcGuardedSuspend(inner, std::move(config), logger,
+		                                                        std::move(ports), final_activity)));
 }
 
 RtcGuardedSuspend::RtcGuardedSuspend(Suspend &inner, RtcGuardedSuspendConfig config,
-                                     bhp::StructuredLogger &logger, RtcGuardedSuspendPorts ports)
-    : inner_(inner), config_(std::move(config)), logger_(logger), ports_(std::move(ports))
+                                     bhp::StructuredLogger &logger, RtcGuardedSuspendPorts ports,
+                                     ActivityPresenceSource *final_activity)
+    : inner_(inner), config_(std::move(config)), logger_(logger), ports_(std::move(ports)),
+      final_activity_(final_activity)
 {
 }
 
@@ -310,6 +313,14 @@ Result<void> RtcGuardedSuspend::refuse_recovery_hold()
 	return Result<void>::success();
 }
 
+Result<std::string> RtcGuardedSuspend::capture_wakeup_count()
+{
+	if (config_.wakeup_count_path.empty()) return Result<std::string>::success({});
+	auto count = ports_.read_text(config_.wakeup_count_path);
+	if (!count) return Result<std::string>::failure(count.error());
+	return Result<std::string>::success(trim(count.value()));
+}
+
 Result<void> RtcGuardedSuspend::check_readiness()
 {
 	if (auto hold = refuse_recovery_hold(); !hold) return hold;
@@ -341,10 +352,6 @@ Result<void> RtcGuardedSuspend::check_readiness()
 		return Result<void>::failure(guard_error(
 			ErrorCode::RtcAlarmRefused, "RTC epoch is not readable as an unsigned value",
 			{{"operation", "rtc_guard.preflight_epoch"}}));
-	}
-	if (!config_.wakeup_count_path.empty()) {
-		auto count = ports_.read_text(config_.wakeup_count_path);
-		if (!count) return Result<void>::failure(count.error());
 	}
 	return Result<void>::success();
 }
@@ -386,13 +393,26 @@ Result<void> RtcGuardedSuspend::request_suspend()
 			{{"operation", "rtc_guard.arm_readback"}}));
 	}
 	owned_expiry_ = *due;
+	if (final_activity_ != nullptr) {
+		auto inactive = final_activity_->inactivity_expired();
+		if (!inactive) return Result<void>::failure(inactive.error());
+		if (!inactive.value()) {
+			return Result<void>::failure(guard_error(
+				ErrorCode::SuspendRequestFailed,
+				"Activity or maintenance arrived after RTC arming; the power write was vetoed",
+				{{"operation", "rtc_guard.final_activity_veto"}}));
+		}
+	}
 	logger_.log(bhp::StructuredLogLevel::info, "rtc_guard_alarm_armed", kTraceId,
 	            {{"fallback_seconds", std::to_string(config_.fallback_seconds)},
 	             {"readback", "verified"}});
 	if (!config_.wakeup_count_path.empty()) {
-		auto count = ports_.read_text(config_.wakeup_count_path);
+		auto count = prepared_wakeup_count_.has_value()
+			? Result<std::string>::success(*prepared_wakeup_count_)
+			: capture_wakeup_count();
 		if (!count) return Result<void>::failure(count.error());
-		auto handshake = ports_.write_text(config_.wakeup_count_path, trim(count.value()));
+		auto handshake = ports_.write_text(config_.wakeup_count_path, count.value());
+		prepared_wakeup_count_.reset();
 		if (!handshake) return handshake;
 		logger_.log(bhp::StructuredLogLevel::info, "rtc_guard_wakeup_count_armed", kTraceId,
 		            {{"handshake", "accepted"}});

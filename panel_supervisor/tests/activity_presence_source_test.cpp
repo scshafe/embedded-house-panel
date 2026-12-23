@@ -154,10 +154,13 @@ bool final_activity_gate_vetoes_a_late_touch()
 	bhp::StructuredLogger logger("test", output);
 	ActivityGateSuspend gate(source, inner, logger);
 	now = ActivityPresenceSource::Clock::time_point(std::chrono::seconds(301));
-	TEST_REQUIRE(gate.request_suspend().has_value());
+	auto initial = gate.request_suspend();
+	TEST_REQUIRE(initial.has_value());
 	TEST_REQUIRE(inner.calls == 1);
 	touch = ActivityPresenceSource::Clock::now();
-	TEST_REQUIRE(gate.request_suspend().has_value());
+	auto late = gate.request_suspend();
+	TEST_REQUIRE(!late);
+	TEST_REQUIRE(late.error().code() == ErrorCode::SuspendRequestFailed);
 	TEST_REQUIRE(inner.calls == 1);
 	return true;
 }
