@@ -79,6 +79,9 @@ MAINTENANCE_AWAKE = '/run/house-panel/maintenance-awake'
 # The array's ALSA device, measured on 2026-10-19 (docs/hardware/xvf3800-array-on-frdm.md).
 ARRAY_PCM = 'hw:CARD=L16K6Ch,DEV=0'
 PRESENCE_RESEND_SECONDS = 15
+EV_SYN = 0
+SYN_REPORT = 0
+SYN_DROPPED = 3
 UTC = datetime.timezone.utc
 
 
@@ -431,7 +434,7 @@ def verify_motion(seconds: int) -> dict:
                 raise BenchError('BENCH.MOTION_EVENT_READ_FAILED')
             for offset in range(0, len(data), record.size):
                 _, _, event_type, code, value = record.unpack(data[offset:offset + record.size])
-                if event_type == 0 and code == 0:
+                if event_type == EV_SYN and code == SYN_DROPPED:
                     raise BenchError('BENCH.MOTION_STREAM_DROPPED')
                 if seen_release:
                     continue

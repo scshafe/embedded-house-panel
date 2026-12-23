@@ -445,7 +445,8 @@ class MotionTest(BoardCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         record = struct.Struct('=qqHHi')
-        events = record.pack(0, 0, 5, 0x0b, 1) + record.pack(0, 0, 5, 0x0b, 0)
+        events = (record.pack(0, 0, 5, 0x0b, 1) + record.pack(0, 0, self.board.EV_SYN, self.board.SYN_REPORT, 0)
+                  + record.pack(0, 0, 5, 0x0b, 0) + record.pack(0, 0, self.board.EV_SYN, self.board.SYN_REPORT, 0))
         for name, value in (
                 ('open', mock.Mock(return_value=99)),
                 ('close', mock.Mock()),
@@ -497,7 +498,7 @@ class MotionTest(BoardCase):
 
     def test_dropped_motion_stream_is_rejected(self) -> None:
         record = struct.Struct('=qqHHi')
-        events = record.pack(0, 0, 5, 0x0b, 1) + record.pack(0, 0, 0, 0, 0)
+        events = record.pack(0, 0, 5, 0x0b, 1) + record.pack(0, 0, self.board.EV_SYN, self.board.SYN_DROPPED, 0)
         self.assert_motion_stream_rejected(events, 'MOTION_STREAM_DROPPED')
 
     def test_irq_delta_below_two_is_rejected(self) -> None:

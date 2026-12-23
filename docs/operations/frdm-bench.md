@@ -190,8 +190,9 @@ the sensor and allow the assertion to release. The command resolves the real
 input dynamically and writes a bounded proof only under `/run/house-panel`.
 One ordered assertion followed by release, at least two IRQ edges, and an
 advancing RTC completes immediately instead of waiting for the full window.
-A release before an assertion or a dropped stream is never accepted. The
-listening window may be up to 24 hours with bounded memory; disconnects,
+A release before an assertion or an actual `SYN_DROPPED` loss is never
+accepted; ordinary `SYN_REPORT` frame boundaries are accepted. The listening
+window may be up to 24 hours with bounded memory; disconnects,
 partial events, missing edges, or an inactive RTC never pass. It does not grab
 the input, use
 the simulator, suspend, or change persistent configuration.
