@@ -7,7 +7,7 @@ unblocks, what to do, and where the full procedure lives. Agents keep this page
 current: a plan or record that adds or finishes an owner step changes this page
 in the same PR, and does not keep its own list.
 
-**Updated 2026-12-07** from `main` at `360f1fe`.
+**Updated 2026-12-23** for the real-motion bench implementation and measured vendor-tier PIR/suspend evidence.
 
 How to read it:
 - **Order** within a section is by what each step unlocks, most first.
@@ -24,10 +24,7 @@ sitting is the plan agreed on 2026-12-06 (comment on #104).
 
 | # | Step | Unblocks | What to do | Prereq | Source |
 |---|---|---|---|---|---|
-| S1 | **Bring the board's network back** | Every ssh step, the bench, the tailnet | Check the Ethernet cable on the `eth1` jack (next to USB-A). Both ports have shown no carrier since the 2026-12-06 boot. If the address is no longer `192.168.50.15`, the agent's host grant has to move with it. | none | [bring-up](operations/frdm-bringup.md), "Arrival status" |
-| S2 | **Timed PIR capture (ARRIVAL-11)** | The PIR profile values (ARRIVAL-14), the project device tree | About 3 minutes. Wait for the agent's `CAPTURE-STARTED`; stay still about 30 s; walk past two or three times. The agent runs the gate script and restarts the live view. | none (works over serial) | [#104 comment](https://github.com/scshafe/embedded-house-panel/pull/104#issuecomment-7452920821), part (a) |
 | S3 | **Wiring photo (ARRIVAL-10)** | The PIR record | Photograph the three J18 wires. Also say whether the board was off while wiring the new PIR, and whether OUT was metered first. | none | [bring-up](operations/frdm-bringup.md), ARRIVAL-10 |
-| S4 | **Make the PIR permanent: writes 1 to 3** | A PIR that survives a reboot; wake from the PIR | Approved in principle 2026-12-06; give the go-ahead at the board. (1) one new file on the boot partition, (2) one trial boot with `setenv fdtfile imx8mp-frdm-bhp-panel.dtb` and no `saveenv`, wave at the sensor, (3) `saveenv` only if the trial is good. Two reboots; be ready to power-cycle if the panel stays dark. | S2 | [#104 comment](https://github.com/scshafe/embedded-house-panel/pull/104#issuecomment-7452920821), part (b) |
 | S5 | **Close the root console** | Any token or tailnet key on the board (ADR 0014) | Set a root password the agent never sees, then tell the agent "console closed". Command: `ssh -t root@192.168.50.15 passwd` (or `passwd` on the serial console). | none | [bench guide](operations/frdm-bench.md), step 1 |
 | S6 | **Microphone array check (FRDM-GATE-AUDIO)** | `AUDIO_CAPTURE_DEVICE` | Speak near the array while the agent runs `frdm_mic_capture.sh --duration-seconds 5 --source array`. The first run was silent. | none | `.claude/plans/2026-10-19-voice-take-capture.md` Step 4 |
 | S7 | **Weather check on the panel** | Closing the weather plan | The agent starts the demo with the live source; the owner makes the six checks listed in the plan. | S1 | `.claude/plans/2026-10-18-daily-weather-and-sun-times.md` Step 7 |
@@ -39,8 +36,8 @@ Its install is written and merged but has never run on the board.
 
 | # | Step | Unblocks | What to do | Prereq | Source |
 |---|---|---|---|---|---|
-| B1 | **Bench configuration** | The bench install | Give the agent the five values (latitude, longitude, time zone, `rotation` `"180"`, optional awake hours and touch hold), or write `/etc/house-panel/bench.json` yourself with the command in the guide. It names the house's location, so it never enters Git. | S1 | [bench guide](operations/frdm-bench.md), step 2 |
-| B2 | **Go-ahead for the bench install** | A panel that runs every day and survives a power-cycle | Say go. The agent runs `scripts/deploy/frdm_bench.sh build --execute` and `install --execute`. It writes `/opt/house-panel`, `/etc/systemd/system/bhp-bench-*` and turns weston off (uninstall restores it). | S1, B1 | [bench guide](operations/frdm-bench.md), "Commands" |
+| B1 | **Bench configuration (currently absent and invalid)** | The bench install | Give the agent the private values (latitude, longitude, time zone, `rotation` `"180"`, and motion-mode timeout/fallback settings), or write `/etc/house-panel/bench.json` yourself with the command in the guide. It names the house's location, so it never enters Git. Existing simulated-mode files may keep awake hours and touch hold. | S1 | [bench guide](operations/frdm-bench.md), step 2 |
+| B2 | **Coordinated bench install and display check** | A panel that runs every day, sleeps on inactivity and wakes on motion | Approved in principle. First supply B1, review the built bundle and arrange owner timing. Only then run motion proof, `build --execute`, and `install --execute`; install writes `/opt/house-panel`, `/etc/systemd/system/bhp-bench-*` and turns weston off (uninstall restores it). Do not run these before the coordinated handoff. | S1, B1 | [bench guide](operations/frdm-bench.md), "Real-motion proof before the first install" and "Commands" |
 | B3 | **Decide where Tailscale lives on the bench** | Tailnet enrolment, so bug reports, live vocabulary and voice-lab | The official static `1.102.2` archive under `/opt/house-panel`, or no tailnet on the bench. ADR 0014 allows only the project's own files there. | none | [bench guide](operations/frdm-bench.md), step 3 |
 | B4 | **Enrol the board in the tailnet** | Bug reports reaching the inbox, live vocabulary, voice-lab | Mint a one-off auth key with `tag:house-panel` and run the enrolment commands. Only after S5. | S5, B3, S1 | [bring-up](operations/frdm-bringup.md), "Tailnet identity" |
 | B5 | **Tailnet grant for the inbox** | Bug reports reaching the PC | In the tailnet policy: `tag:house-panel` may reach the PC on TCP 8743, and nothing else on the PC. Not recorded as done. | none | [inbox setup](operations/bug-report-inbox-setup.md), section 7 |
@@ -99,3 +96,9 @@ Commands for all five: [bring-up](operations/frdm-bringup.md), "Board-arrival ch
 ARRIVAL-08 to -10 and the working replacement PIR (#101, #104); the panel
 device tree made persistent (2026-10-21); ADRs 0014 to 0016; Spotify Part 1;
 whisper.cpp on the PC; the host grant moved to `.15`.
+
+S1 network restoration; S2 real GPIO edge evidence; S4 permanent candidate DTB,
+real motion/display checks, RTC-protected deep suspend with attributed PIR wake,
+and persistent boot verification. These are vendor-tier observations, not
+production defaults. Real-motion bench support and the ADR 0014 amendment are
+implemented and host-verified; installation remains B1/B2 above.

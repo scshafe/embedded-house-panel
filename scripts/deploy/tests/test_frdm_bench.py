@@ -12,6 +12,7 @@ import os
 import shutil
 import socket
 import subprocess
+import struct
 import sys
 import tarfile
 import tempfile
@@ -29,6 +30,9 @@ CONFIG = {'latitude': 40.71, 'longitude': -74.01, 'timezone': 'America/New_York'
 TOUCH = {'path': '/dev/input/event5', 'name': 'Goodix Capacitive TouchScreen', 'protocol': 'type_b', 'x_min': 0,
          'x_max': 799, 'y_min': 0, 'y_max': 479, 'slots': 10, 'contact_key': 0}
 DRM = {'path': '/dev/dri/card1', 'connector_id': 37}
+MOTION_CONFIG = {key: value for key, value in CONFIG.items() if key not in ('awake', 'touch_presence_seconds')}
+MOTION_CONFIG.update({'presence_mode': 'motion', 'inactivity_seconds': 300,
+                      'rtc_fallback_seconds': 120, 'suspend_retry_backoff_seconds': 60})
 
 
 def load(name: str, path: Path):
@@ -104,6 +108,15 @@ class BoardCase(unittest.TestCase):
     def install(self, label: str = 'one') -> dict:
         tarball, digest = self.bundle(label)
         return self.board.install(str(tarball), digest)
+
+
+def write_motion_proof(case: BoardCase, boot: str = 'boot') -> None:
+    directory = case.prefix/'run/house-panel'
+    directory.mkdir(parents=True, exist_ok=True)
+    proof = {'schema': 'bhp.bench-motion-proof.v1', 'boot_id': boot,
+             'input_name': case.board.MOTION_PIR_NAME, 'irq_label': case.board.MOTION_IRQ_LABEL,
+             'asserted': 1, 'released': 1, 'irq_delta': 2, 'evidence': case.board.EVIDENCE}
+    (directory/'motion-proof.json').write_text(json.dumps(proof))
 
 
 class InstallTest(BoardCase):
@@ -294,7 +307,7 @@ class ServiceTest(BoardCase):
         self.assertNotIn('--voice-lab-uploader-socket', ui)
         self.assertNotIn('--study-config', ui)
         weather = ui.index('--weather-source')
-        self.assertEqual(ui[weather:weather + 4], ['--weather-source', 'live', '--weather-state-directory',
+        self.assertEqual(ui[weather:weather + 4], ['--weather-source', 'fixture', '--weather-state-directory',
                                                    '/opt/house-panel/state/weather'])
         broker = self.board.service_command('broker', self.RUNTIME)
         self.assertIn('--report-handoff-dir', broker)
@@ -346,6 +359,98 @@ class ServiceTest(BoardCase):
         self.assertTrue(self.board.awake(at(23, 30), night_shift))
         self.assertTrue(self.board.awake(at(1, 59), night_shift))
         self.assertFalse(self.board.awake(at(12, 0), night_shift))
+
+
+class MotionTest(BoardCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_config(**{'bench.json': MOTION_CONFIG})
+        for name, value in (('motion_device', lambda: {'path': '/dev/input/event9', 'state': False}),
+                            ('rtc_health', lambda: 100), ('boot_id', lambda: 'boot')):
+            patcher = mock.patch.object(self.board, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_motion_configuration_and_units_exclude_the_simulator(self) -> None:
+        config = self.board.bench_config()
+        self.assertEqual(config['presence_mode'], 'motion')
+        environment = self.board.supervisor_environment(config, TOUCH)
+        self.assertEqual(environment['PRESENCE_GRACE_SECONDS'], 300)
+        self.assertEqual(environment['TOUCH_PRESENCE_SECONDS'], 300)
+        self.assertEqual(environment['PRESENCE_INPUT_NAME'], self.board.MOTION_PIR_NAME)
+        self.assertEqual(environment['SUSPEND_MODE'], 'mem')
+        self.assertEqual(environment['MEM_SLEEP_STATE'], 'deep')
+        self.assertEqual(environment['PRESENCE_REQUIRE_WAKE'], 1)
+        self.assertEqual(environment['PRESENCE_EVENT_QUEUE'], 1)
+        self.assertEqual(environment['RTC_FALLBACK_SECONDS'], 120)
+        files = self.board.unit_files()
+        self.assertNotIn('bhp-bench-pir.service', files)
+        self.assertNotIn('bhp-bench-presence.service', files)
+        self.assertNotIn('bhp-bench-pir.service', files['bhp-bench.target'])
+        with self.assertRaisesRegex(self.board.BenchError, 'SIMULATED_PIR_REFUSED'):
+            self.board.service_command('pir', {})
+        with self.assertRaisesRegex(self.board.BenchError, 'SIMULATED_PIR_REFUSED'):
+            self.board.presence(cycles=1)
+
+    def test_prepare_copies_verified_motion_proof_and_settings(self) -> None:
+        write_motion_proof(self)
+        record = self.board.prepare()
+        environment = dict(line.split('=', 1) for line in
+                           (self.prefix/'run/house-panel/supervisor.env').read_text().splitlines())
+        self.assertEqual(environment['BHP_PANEL_SUPERVISOR_SUSPEND_MODE'], 'mem')
+        self.assertEqual(environment['BHP_PANEL_SUPERVISOR_POWER_STATE_PATH'], '/sys/power/state')
+        self.assertEqual(environment['BHP_PANEL_SUPERVISOR_MEM_SLEEP_STATE'], 'deep')
+        self.assertEqual(environment['BHP_PANEL_SUPERVISOR_MAINTENANCE_AWAKE_PATH'],
+                         '/run/house-panel/maintenance-awake')
+        self.assertTrue((self.prefix/'opt/house-panel/state/motion/proof.json').is_file())
+        self.assertEqual(record['presence_mode'], 'motion')
+
+    def test_install_requires_a_current_boot_motion_proof(self) -> None:
+        tarball, digest = self.bundle()
+        with self.assertRaisesRegex(self.board.BenchError, 'MOTION_PROOF_REQUIRED'):
+            self.board.install(str(tarball), digest)
+        self.assertFalse((self.prefix/'opt/house-panel').exists())
+        self.assertEqual(self.systemctl_calls(), [])
+        write_motion_proof(self)
+        self.board.install(str(tarball), digest)
+        units = self.prefix/'etc/systemd/system'
+        self.assertFalse((units/'bhp-bench-pir.service').exists())
+        self.assertFalse((units/'bhp-bench-presence.service').exists())
+
+    def test_verify_motion_requires_real_edges_and_irq_progress(self) -> None:
+        health = {'path': '/dev/input/event9', 'state': False, 'irq': {'count': 100}}
+        for name, value in (
+                ('motion_device', mock.Mock(side_effect=[health, health, {**health, 'irq': {'count': 102}}])),
+                ('rtc_health', mock.Mock(side_effect=[100, 101])),
+                ('boot_id', mock.Mock(return_value='boot'))):
+            patcher = mock.patch.object(self.board, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        record = struct.Struct('=qqHHi')
+        events = record.pack(0, 0, 5, 0x0b, 1) + record.pack(0, 0, 5, 0x0b, 0)
+        for name, value in (
+                ('open', mock.Mock(return_value=99)),
+                ('close', mock.Mock()),
+                ('read', mock.Mock(return_value=events)),
+                ('monotonic', mock.Mock(side_effect=[0, 0, 0.5, 1.1]))):
+            target = self.board.os if name in ('open', 'close', 'read') else self.board.time
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        select = mock.patch.object(self.board.select, 'select', side_effect=[([99], [], []), ([], [], [])])
+        select.start()
+        self.addCleanup(select.stop)
+        proof = self.board.verify_motion(1)
+        self.assertEqual((proof['asserted'], proof['released'], proof['irq_delta']), (1, 1, 2))
+        self.assertTrue((self.prefix/'run/house-panel/motion-proof.json').is_file())
+
+    def test_motion_only_fields_and_simulated_hours_are_rejected_together(self) -> None:
+        self.write_config(**{'bench.json': {**CONFIG, 'inactivity_seconds': 300}})
+        with self.assertRaisesRegex(self.board.BenchError, 'MOTION_ONLY'):
+            self.board.bench_config()
+        self.write_config(**{'bench.json': {**MOTION_CONFIG, 'awake': CONFIG['awake']}})
+        with self.assertRaisesRegex(self.board.BenchError, 'SIMULATED_ONLY'):
+            self.board.bench_config()
 
 
 class PcTest(unittest.TestCase):

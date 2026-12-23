@@ -102,10 +102,11 @@ record: `hardware_tests/results/frdm/bench-survey-20261110/`):
      - three groups: 1108 between the broker and the uploader, 1109 between
        the broker and the reporter, and 1110 for every service's log tee to
        reach the reporter.
-   - **Presence:** there is no PIR. The demo's simulated PIR device stays,
-     driven by `bhp-bench-presence`. Presence is on during the configured
-     awake hours, and for a set time after any touch. Suspend stays
-     disabled.
+   - **Presence:** existing configurations keep the demo's simulated PIR
+     device, driven by `bhp-bench-presence` during the configured awake
+     hours and for a set time after any touch. Suspend stays disabled in
+     that mode. The 2026-12-23 amendment below adds an explicitly selected
+     real-motion mode without changing this default.
    - **Day and night:** the supervisor's offline solar calculation from
      `bench.json`'s latitude and longitude. Two decimals are enough. The
      clock shows the configured time zone.
@@ -146,3 +147,35 @@ record: `hardware_tests/results/frdm/bench-survey-20261110/`):
   PIR. See idea B2 in the review.
 - **Install the vendor's packages or create users:** refused by the owner
   for the bench.
+
+## Amendment on 2026-12-23: real motion and suspend
+
+The owner explicitly approved integrating the real motion sensor, automatic
+inactivity suspend and motion wake, installing the application in place of the
+desktop, and verification on the physical display. Only the presence/suspend
+part of this ADR changes; the installation boundaries above do not.
+
+- `bench.json` defaults to `presence_mode: simulated` when the key is absent,
+  so existing configurations keep their current behavior.
+- `presence_mode: motion` uses the real exact-name PIR input. Before the first
+  install it requires a boot-scoped proof with real assert/release events and
+  IRQ progress. Every start rechecks identity, wake capability, live state and
+  RTC health. A simulator, awake-hours writer, or failed check cannot stand in
+  for that proof.
+- The configurable inactivity timeout is provisionally 300 seconds. Real
+  motion and touch each restart it. Motion mode does not use awake hours or an
+  always-on daytime override.
+- The supervisor remains the only power-policy owner. Motion mode selects deep
+  `mem` suspend on this measured vendor bench, with explicit retry backoff and
+  an RTC recovery alarm. This is not a production default and does not close a
+  hardware gate or change the board profile.
+- The RTC guard refuses to overwrite an existing alarm, verifies the new
+  alarm before suspend, cleans only its own alarm, and attributes resume using
+  dynamically resolved IRQ labels. An RTC or unattributed wake inhibits another
+  suspend until new motion is observed, avoiding a resume loop.
+- A root-created runtime maintenance file keeps the application and SSH awake
+  without changing OS power policy. Removing it restores normal motion policy.
+- Physical installation, Weston disablement, further suspend tests and display
+  verification remain separately coordinated owner steps. This amendment does
+  not authorize packages, boot changes, network/account changes, new
+  credentials, or optional authentication.
