@@ -370,8 +370,8 @@ def motion_proof(require_runtime: bool) -> dict:
             or proof['input_name'] != MOTION_PIR_NAME or proof['irq_label'] != MOTION_IRQ_LABEL
             or proof['evidence'] != EVIDENCE
             or not isinstance(proof['boot_id'], str) or not proof['boot_id']
-            or any(isinstance(proof[key], bool) or not isinstance(proof[key], int) or proof[key] < 1
-                   for key in ('asserted', 'released', 'irq_delta'))):
+            or any(isinstance(proof[key], bool) or not isinstance(proof[key], int) or proof[key] < minimum
+                   for key, minimum in (('asserted', 1), ('released', 1), ('irq_delta', 2)))):
         raise BenchError('BENCH.MOTION_PROOF_INVALID')
     if path == MOTION_PROOF_RUNTIME and proof['boot_id'] != boot_id():
         raise BenchError('BENCH.MOTION_PROOF_STALE')
@@ -390,14 +390,13 @@ def verify_motion(seconds: int) -> dict:
     irq_before = motion_device()['irq']['count']
     device = Path(health['path'])
     descriptor = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
-    asserted = released = 0
-    seen_assertion = False
-    seen_release = False
+    completed_edges = 0
+    pending_edge = None
     record = struct.Struct('=qqHHi')
     deadline = time.monotonic() + seconds
 
     def completed_proof() -> dict | None:
-        if not seen_assertion or not seen_release:
+        if completed_edges != 2:
             return None
         irq_after = irq_observation(MOTION_IRQ_LABEL)['count']
         if irq_after - irq_before < 2:
@@ -407,7 +406,7 @@ def verify_motion(seconds: int) -> dict:
             return None
         return {'schema': 'bhp.bench-motion-proof.v1', 'boot_id': boot_id(),
                 'input_name': MOTION_PIR_NAME, 'irq_label': MOTION_IRQ_LABEL,
-                'asserted': asserted, 'released': released, 'irq_delta': irq_after - irq_before,
+                'asserted': 1, 'released': 1, 'irq_delta': irq_after - irq_before,
                 'evidence': EVIDENCE}
 
     print(json.dumps({'message': 'motion_listening', 'window_seconds': seconds, 'evidence': EVIDENCE}), flush=True)
@@ -418,17 +417,10 @@ def verify_motion(seconds: int) -> dict:
                 break
             try:
                 readable, _, _ = select.select([descriptor], [], [], min(remaining, 1.0))
-                if not readable:
-                    proof = completed_proof()
-                    if proof is not None:
-                        RUN.mkdir(parents=True, exist_ok=True)
-                        write_text(MOTION_PROOF_RUNTIME, json.dumps(proof, sort_keys=True) + '\n', 0o600)
-                        return proof
-                    continue
-                data = os.read(descriptor, record.size * 32)
+                data = os.read(descriptor, record.size * 32) if readable else b''
             except OSError:
                 raise BenchError('BENCH.MOTION_EVENT_READ_FAILED') from None
-            if not data:
+            if readable and not data:
                 raise BenchError('BENCH.MOTION_DEVICE_DISCONNECTED')
             if len(data) % record.size:
                 raise BenchError('BENCH.MOTION_EVENT_READ_FAILED')
@@ -436,23 +428,21 @@ def verify_motion(seconds: int) -> dict:
                 _, _, event_type, code, value = record.unpack(data[offset:offset + record.size])
                 if event_type == EV_SYN and code == SYN_DROPPED:
                     raise BenchError('BENCH.MOTION_STREAM_DROPPED')
-                if seen_release:
+                if event_type == EV_SYN and code == SYN_REPORT:
+                    if pending_edge is not None:
+                        completed_edges += 1
+                    pending_edge = None
                     continue
-                if event_type == 5 and code == 0x0b and value == 1:
-                    if seen_assertion:
-                        raise BenchError('BENCH.MOTION_EVENT_ORDER_INVALID')
-                    seen_assertion = True
-                    asserted += 1
-                elif event_type == 5 and code == 0x0b and value == 0:
-                    if not seen_assertion:
-                        raise BenchError('BENCH.MOTION_EVENT_ORDER_INVALID')
-                    seen_release = True
-                    released += 1
-                proof = completed_proof()
-                if proof is not None:
-                    RUN.mkdir(parents=True, exist_ok=True)
-                    write_text(MOTION_PROOF_RUNTIME, json.dumps(proof, sort_keys=True) + '\n', 0o600)
-                    return proof
+                if completed_edges == 2 or event_type != 5 or code != 0x0b:
+                    continue
+                if pending_edge is not None or value != (1 if completed_edges == 0 else 0):
+                    raise BenchError('BENCH.MOTION_EVENT_ORDER_INVALID')
+                pending_edge = value
+            proof = completed_proof()
+            if proof is not None:
+                RUN.mkdir(parents=True, exist_ok=True)
+                write_text(MOTION_PROOF_RUNTIME, json.dumps(proof, sort_keys=True) + '\n', 0o600)
+                return proof
     finally:
         os.close(descriptor)
     raise BenchError('BENCH.MOTION_EVENTS_REQUIRED')

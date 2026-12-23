@@ -158,8 +158,8 @@ part of this ADR changes; the installation boundaries above do not.
 - `bench.json` defaults to `presence_mode: simulated` when the key is absent,
   so existing configurations keep their current behavior.
 - `presence_mode: motion` uses the real exact-name PIR input. Before the first
-  install it requires a boot-scoped proof with real assert/release events and
-  IRQ progress. Every start rechecks identity, wake capability, live state and
+  install it requires a boot-scoped proof with complete assertion and release
+  frames and at least two IRQ edges. Every start rechecks identity, wake capability, live state and
   RTC health. A simulator, awake-hours writer, or failed check cannot stand in
   for that proof.
 - The configurable inactivity timeout is provisionally 300 seconds **total**

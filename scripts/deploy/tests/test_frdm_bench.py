@@ -110,12 +110,12 @@ class BoardCase(unittest.TestCase):
         return self.board.install(str(tarball), digest)
 
 
-def write_motion_proof(case: BoardCase, boot: str = 'boot') -> None:
+def write_motion_proof(case: BoardCase, boot: str = 'boot', irq_delta: int = 2) -> None:
     directory = case.prefix/'run/house-panel'
     directory.mkdir(parents=True, exist_ok=True)
     proof = {'schema': 'bhp.bench-motion-proof.v1', 'boot_id': boot,
              'input_name': case.board.MOTION_PIR_NAME, 'irq_label': case.board.MOTION_IRQ_LABEL,
-             'asserted': 1, 'released': 1, 'irq_delta': 2, 'evidence': case.board.EVIDENCE}
+             'asserted': 1, 'released': 1, 'irq_delta': irq_delta, 'evidence': case.board.EVIDENCE}
     (directory/'motion-proof.json').write_text(json.dumps(proof))
 
 
@@ -426,6 +426,12 @@ class MotionTest(BoardCase):
         tarball, digest = self.bundle()
         with self.assertRaisesRegex(self.board.BenchError, 'MOTION_PROOF_REQUIRED'):
             self.board.install(str(tarball), digest)
+        write_motion_proof(self, boot='previous')
+        with self.assertRaisesRegex(self.board.BenchError, 'MOTION_PROOF_STALE'):
+            self.board.install(str(tarball), digest)
+        write_motion_proof(self, irq_delta=1)
+        with self.assertRaisesRegex(self.board.BenchError, 'MOTION_PROOF_INVALID'):
+            self.board.install(str(tarball), digest)
         self.assertFalse((self.prefix/'opt/house-panel').exists())
         self.assertEqual(self.systemctl_calls(), [])
         write_motion_proof(self)
@@ -469,7 +475,7 @@ class MotionTest(BoardCase):
         health = {'path': '/dev/input/event9', 'state': False, 'irq': {'count': 100}}
         for name, value in (
                 ('motion_device', mock.Mock(return_value=health)),
-                ('rtc_health', mock.Mock(return_value=100)),
+                ('rtc_health', mock.Mock(side_effect=[100, 101, 102])),
                 ('irq_observation', mock.Mock(return_value={'count': irq_count})),
                 ('boot_id', mock.Mock(return_value='boot'))):
             patcher = mock.patch.object(self.board, name, value)
@@ -501,9 +507,20 @@ class MotionTest(BoardCase):
         events = record.pack(0, 0, 5, 0x0b, 1) + record.pack(0, 0, self.board.EV_SYN, self.board.SYN_DROPPED, 0)
         self.assert_motion_stream_rejected(events, 'MOTION_STREAM_DROPPED')
 
-    def test_irq_delta_below_two_is_rejected(self) -> None:
+    def motion_to_release(self) -> bytes:
         record = struct.Struct('=qqHHi')
-        events = record.pack(0, 0, 5, 0x0b, 1) + record.pack(0, 0, 5, 0x0b, 0)
+        return (record.pack(0, 0, 5, 0x0b, 1) + record.pack(0, 0, 0, 0, 0)
+                + record.pack(0, 0, 5, 0x0b, 0))
+
+    def test_drop_before_release_report_is_rejected(self) -> None:
+        events = self.motion_to_release() + struct.pack('=qqHHi', 0, 0, 0, 3, 0)
+        self.assert_motion_stream_rejected(events, 'MOTION_STREAM_DROPPED')
+
+    def test_timeout_cannot_complete_release_frame(self) -> None:
+        self.assert_motion_stream_rejected(self.motion_to_release(), 'MOTION_EVENTS_REQUIRED')
+
+    def test_irq_delta_below_two_is_rejected(self) -> None:
+        events = self.motion_to_release() + struct.pack('=qqHHi', 0, 0, 0, 0, 0)
         self.assert_motion_stream_rejected(events, 'MOTION_EVENTS_REQUIRED', irq_count=101)
 
     def test_verify_motion_disconnect_cannot_write_a_proof(self) -> None:

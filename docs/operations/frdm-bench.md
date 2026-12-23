@@ -2,7 +2,11 @@
 
 # The Bench Tier: the Panel on the Vendor Image, Every Day
 
-**Status (2026-12-23):** bench and motion support implemented; no bench installation has run on the board.
+**Status (2026-12-23):** B1 validated privately; B2 installed in real-motion
+mode. The owner opened an app by touch, returned Home and opened another.
+Automatic idle suspend and motion wake under the installed app remain pending.
+Keep the maintenance hold active until the coordinated test.
+
 [ADR 0014](../decisions/0014-run-a-bench-tier-on-the-vendor-image.md)
 accepts this tier. Nothing it records is gate evidence: every record says
 `bench_not_gate_evidence`, and it runs the vendor's 6.18 kernel.
@@ -190,8 +194,8 @@ the sensor and allow the assertion to release. The command resolves the real
 input dynamically and writes a bounded proof only under `/run/house-panel`.
 One ordered assertion followed by release, at least two IRQ edges, and an
 advancing RTC completes immediately instead of waiting for the full window.
-A release before an assertion or an actual `SYN_DROPPED` loss is never
-accepted; ordinary `SYN_REPORT` frame boundaries are accepted. The listening
+Each edge must finish with its own `SYN_REPORT`. A timeout cannot complete a
+frame. A release before an assertion or `SYN_DROPPED` fails the check. The listening
 window may be up to 24 hours with bounded memory; disconnects,
 partial events, missing edges, or an inactive RTC never pass. It does not grab
 the input, use
@@ -231,6 +235,21 @@ and sensor failures remain visible. Remove the file to restore normal motion
 policy. This runtime file disappears
 on reboot and changes no OS power setting, systemd unit or persistent config.
 Its transitions are logged without environment contents.
+
+For the automatic idle test, wait for the owner's explicit go-ahead. With the
+hold still active, check SSH recovery, RTC alarm clearance and app health.
+Record baseline IRQ and suspend counters. Start a passive input reader, then
+cue the owner to tap Home and step away. Record only event types and times.
+Require fresh real input and allow the supervisor to poll it before releasing
+only the runtime hold while activity is fresh. Otherwise leave the hold on.
+The hold itself counts as presence, so a lit panel alone cannot confirm input.
+
+Time the full 300 seconds from the last activity, restarting on new activity,
+not from removal of the hold. Let the supervisor suspend automatically. After
+sleep, cue a walk-by and verify PIR wake attribution, suspend counter changes,
+alarm cleanup, SSH recovery and committed presentation against journal timing.
+Keep observations in ignored PC results. This test needs neither another
+installation proof nor a manual suspend.
 
 For diagnostics, inspect `systemctl status bhp-bench.target` and the bounded
 service logs. `PANEL_SUPERVISOR.RTC_*` reports alarm protection/readback,

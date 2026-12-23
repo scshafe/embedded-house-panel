@@ -32,12 +32,13 @@ sitting is the plan agreed on 2026-12-06 (comment on #104).
 ## 2. The bench tier (ADR 0014)
 
 The bench runs the project's services on the vendor image, started at boot.
-Its install is written and merged but has never run on the board.
+The real-motion bench is installed. Keep the maintenance hold on until the
+owner and operator coordinate the automatic idle/wake test.
 
 | # | Step | Unblocks | What to do | Prereq | Source |
 |---|---|---|---|---|---|
-| B1 | **Bench configuration (currently absent and invalid)** | The bench install | Give the agent the private values (latitude, longitude, time zone, `rotation` `"180"`, and motion-mode timeout/fallback settings), or write `/etc/house-panel/bench.json` yourself with the command in the guide. It names the house's location, so it never enters Git. Existing simulated-mode files may keep awake hours and touch hold. | S1 | [bench guide](operations/frdm-bench.md), step 2 |
-| B2 | **Coordinated bench install and display check** | A panel that runs every day, sleeps on inactivity and wakes on motion | Approved in principle. First supply B1, review the built bundle and arrange owner timing. Only then run motion proof, `build --execute`, and `install --execute`; install writes `/opt/house-panel`, `/etc/systemd/system/bhp-bench-*` and turns weston off (uninstall restores it). Do not run these before the coordinated handoff. | S1, B1 | [bench guide](operations/frdm-bench.md), "Real-motion proof before the first install" and "Commands" |
+| B1 | **Bench configuration — complete** | The bench install | Private configuration supplied and validated. No further input needed. | S1 | [bench guide](operations/frdm-bench.md), step 2 |
+| B2 | **Installed; automatic idle/wake pending** | Daily use | Owner confirmed touchscreen navigation between apps via Home. Coordinate a fresh input, a full five minutes of inactivity, then a walk-by to verify automatic suspend, PIR wake and recovery. | S1, B1 | [bench guide](operations/frdm-bench.md#maintenance-while-retaining-ssh) |
 | B3 | **Decide where Tailscale lives on the bench** | Tailnet enrolment, so bug reports, live vocabulary and voice-lab | The official static `1.102.2` archive under `/opt/house-panel`, or no tailnet on the bench. ADR 0014 allows only the project's own files there. | none | [bench guide](operations/frdm-bench.md), step 3 |
 | B4 | **Enrol the board in the tailnet** | Bug reports reaching the inbox, live vocabulary, voice-lab | Mint a one-off auth key with `tag:house-panel` and run the enrolment commands. Only after S5. | S5, B3, S1 | [bring-up](operations/frdm-bringup.md), "Tailnet identity" |
 | B5 | **Tailnet grant for the inbox** | Bug reports reaching the PC | In the tailnet policy: `tag:house-panel` may reach the PC on TCP 8743, and nothing else on the PC. Not recorded as done. | none | [inbox setup](operations/bug-report-inbox-setup.md), section 7 |
@@ -100,5 +101,5 @@ whisper.cpp on the PC; the host grant moved to `.15`.
 S1 network restoration; S2 real GPIO edge evidence; S4 permanent candidate DTB,
 real motion/display checks, RTC-protected deep suspend with attributed PIR wake,
 and persistent boot verification. These are vendor-tier observations, not
-production defaults. Real-motion bench support and the ADR 0014 amendment are
-implemented and host-verified; installation remains B1/B2 above.
+production defaults. The earlier hardware trials do not verify automatic
+idle and wake under the installed application (B2).
