@@ -73,6 +73,10 @@ std::string_view to_string(const ErrorCode error_code) noexcept
 		return "PANEL_SUPERVISOR.EVDEV_DEVICE_NOT_FOUND";
 	case ErrorCode::EvdevDeviceAmbiguous:
 		return "PANEL_SUPERVISOR.EVDEV_DEVICE_AMBIGUOUS";
+	case ErrorCode::EvdevEventReadFailed:
+		return "PANEL_SUPERVISOR.EVDEV_EVENT_READ_FAILED";
+	case ErrorCode::EvdevWakeCapabilityMissing:
+		return "PANEL_SUPERVISOR.EVDEV_WAKE_CAPABILITY_MISSING";
 	case ErrorCode::BacklightConfigurationInvalid:
 		return "PANEL_SUPERVISOR.BACKLIGHT_CONFIGURATION_INVALID";
 	case ErrorCode::BacklightMaximumReadFailed:
@@ -139,6 +143,14 @@ std::string_view to_string(const ErrorCode error_code) noexcept
 		return "PANEL_SUPERVISOR.MEDIA_WINDOW_UNAVAILABLE";
 	case ErrorCode::MediaWindowProtocolFailed:
 		return "PANEL_SUPERVISOR.MEDIA_WINDOW_PROTOCOL_FAILED";
+	case ErrorCode::RtcAlarmRefused:
+		return "PANEL_SUPERVISOR.RTC_ALARM_REFUSED";
+	case ErrorCode::RtcAlarmVerificationFailed:
+		return "PANEL_SUPERVISOR.RTC_ALARM_VERIFICATION_FAILED";
+	case ErrorCode::WakeAttributionFailed:
+		return "PANEL_SUPERVISOR.WAKE_ATTRIBUTION_FAILED";
+	case ErrorCode::WakeRecoveryOccurred:
+		return "PANEL_SUPERVISOR.WAKE_RECOVERY_OCCURRED";
 	}
 	return "PANEL_SUPERVISOR.UNRECOGNIZED_ERROR_CODE";
 }

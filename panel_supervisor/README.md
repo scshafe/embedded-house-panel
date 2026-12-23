@@ -101,7 +101,11 @@ The production slice includes:
 - `EvdevPresenceSource`, which either opens an explicitly configured node or
   rescans `/dev/input/event*` for exactly one verified `EVIOCGNAME`. Both modes
   require `EV_SW`/`SW_FRONT_PROXIMITY` and query current state with `EVIOCGSW`;
-  name discovery never chooses the first or an ambiguous match.
+  name discovery never chooses the first or an ambiguous match. Optional motion
+  mode additionally requires the selected input's wake capability and retains
+  a bounded, non-grabbing event descriptor. Assertions drained between polls
+  count as presence while the ioctl state reconciles the current level;
+  `SYN_DROPPED`, malformed records, wake failure and read failure stay errors.
 - `SystemClock`, which uses Linux `adjtimex` readiness evidence and refuses
   `TIME_ERROR`, `STA_UNSYNC`, or `STA_CLOCKERR` before returning the current
   time. Non-Linux production-clock use is an explicit unsupported-platform
@@ -140,6 +144,17 @@ The production slice includes:
   refuses without consuming. The wire format is
   `shared/media_window_protocol`. The capture-closure gate below stays the
   backstop: the window asks the broker to stop, the gate proves it did.
+- `RtcGuardedSuspend`, an opt-in decorator after capture closure and before
+  rate limiting. It refuses any pre-existing RTC alarm, reads and confirms the
+  fresh recovery alarm before allowing the inner suspend, clears only that
+  alarm, and attributes resume through `/sys/power/pm_wakeup_irq` plus exact
+  IRQ-label counters. PIR wake requires both the configured IRQ identity and a
+  counter increase. RTC or unattributed wake inhibits another suspend until a
+  later PIR counter increase clears the hold, preventing a resume loop.
+- `FileHeldPresenceSource`, an optional root-created runtime maintenance hold.
+  While the exact regular file exists, presence is held without consulting the
+  sensor and both the application and SSH stay awake. Removing it restores the
+  inner source; hold transitions are logged without file contents.
 - `CaptureClosureGatedSuspend`, which wraps `SysfsSuspend` whenever suspend is
   enabled. After the display is blank and immediately before the suspend-state
   write, `ProcfsCaptureClosureProbe` reads two kernel-visible signals: every
@@ -201,7 +216,18 @@ Set every required variable:
 | `BHP_PANEL_SUPERVISOR_SUSPEND_RETRY_BACKOFF_MILLISECONDS` | Required for enabled suspend; 1,000 through 300,000 milliseconds |
 | `BHP_PANEL_SUPERVISOR_MEDIA_BROKER_UID` | Optional; the media broker's exact nonzero service UID, distinct from the UI UID. Enables the capture-closure termination path; unset, open capture refuses every suspend |
 | `BHP_PANEL_SUPERVISOR_MEDIA_WINDOW_SOCKET` | Optional; requires the broker UID and the touch observer. The socket where the broker reads the lifecycle window and claims touch observations (`MediaWindowEndpoint`) |
-| `BHP_PANEL_SUPERVISOR_TOUCH_PRESENCE_SECONDS` | Optional, 1–3600; requires the touch observer. A raw touch contact, in any state, keeps presence for this many seconds on top of the presence input (`TouchHeldPresenceSource`); a presence-input failure is still a failure. Set only by the bench tier (ADR 0014), which has no PIR; production leaves it unset |
+| `BHP_PANEL_SUPERVISOR_TOUCH_PRESENCE_SECONDS` | Optional, 1–3600; requires the touch observer. A raw touch contact, in any state, keeps presence for this many seconds on top of the presence input (`TouchHeldPresenceSource`); a presence-input failure is still a failure. The bench uses its simulated touch hold or the motion inactivity timeout; production leaves it unset |
+| `BHP_PANEL_SUPERVISOR_PRESENCE_REQUIRE_WAKE` | Optional `0` or `1`; `1` requires the dynamically selected input's wake capability on every state acquisition |
+| `BHP_PANEL_SUPERVISOR_PRESENCE_EVENT_QUEUE` | Optional `0` or `1`; `1` enables the bounded persistent motion-event drain without changing default adapter behavior |
+| `BHP_PANEL_SUPERVISOR_MAINTENANCE_AWAKE_PATH` | Optional absolute regular-file path for the root-controlled runtime maintenance hold |
+| `BHP_PANEL_SUPERVISOR_RTC_WAKEALARM_PATH` | RTC guard group; exactly `/sys/class/rtc/rtc0/wakealarm` |
+| `BHP_PANEL_SUPERVISOR_RTC_SINCE_EPOCH_PATH` | RTC guard group; exactly `/sys/class/rtc/rtc0/since_epoch` |
+| `BHP_PANEL_SUPERVISOR_RTC_PROC_PATH` | RTC guard group; exactly `/proc/driver/rtc` |
+| `BHP_PANEL_SUPERVISOR_WAKE_IRQ_PATH` | RTC guard group; exactly `/sys/power/pm_wakeup_irq` |
+| `BHP_PANEL_SUPERVISOR_INTERRUPTS_PATH` | RTC guard group; exactly `/proc/interrupts` |
+| `BHP_PANEL_SUPERVISOR_PIR_IRQ_LABEL` | RTC guard group; exact PIR IRQ label, never a hard-coded IRQ number |
+| `BHP_PANEL_SUPERVISOR_RTC_IRQ_LABEL` | RTC guard group; exact RTC alarm IRQ label |
+| `BHP_PANEL_SUPERVISOR_RTC_FALLBACK_SECONDS` | RTC guard group; 30–3600 seconds. All guard fields are required together and valid only with `SUSPEND_MODE=mem` |
 
 `SUSPEND_MODE=disabled` is the explicit non-suspending configuration and does
 not require `POWER_STATE_PATH`. `scripts/boards/render_service_environment.sh`
@@ -343,8 +369,14 @@ suspend write during the final resume and lets the foreground process exit
 instead of immediately sleeping again.
 
 The capture-closure gate runs after the rate-limit wait and before every
-suspend-state write, so a refused closure is a failed suspend request. The
-backoff controls a new suspend request after a successful suspend write has
+suspend-state write, so a refused closure is a failed suspend request. When
+configured, the RTC decorator runs after that gate: no alarm is armed until
+capture closure and every earlier check has passed, and its fresh readback is
+verified before the inner state write. The existing backoff then spaces
+requests. RTC/unattributed recovery additionally holds further requests until
+new motion, rather than repeatedly timing out and resuspending.
+
+The backoff controls a new suspend request after a successful suspend write has
 returned and resume recomputation still finds the room absent.
 
 A failed suspend request with suspend enabled is handled by its error:
@@ -405,7 +437,10 @@ an untrusted-clock cycle without intermediate outputs, signal-interruptible
 waits, fatal safety-blank behavior after a lit runtime state, preservation of
 primary and secondary blank-failure evidence, logging-stream failure, and
 failed, timed-out, or disconnected presentations continuing through exact-zero
-brightness to suspend.
+brightness to suspend. Focused RTC tests prove prior-alarm preservation, arm
+readback before the inner write, PIR/RTC attribution, owned cleanup and
+post-recovery motion gating; maintenance tests prove override and sensor-policy
+restoration without a host power action.
 Test-only injected file access stands in for sysfs where production path
 validation is intentionally exact; no host test claims target hardware evidence.
 
@@ -427,3 +462,8 @@ reliably from the PIR is unmeasured.
 Three live procfs/pidfd cases remain Linux-only and report explicit skips on
 other hosts; non-Linux coverage instead asserts that unavailable pidfds refuse
 termination with `ENOSYS`. No Linux evidence requirement or runtime gate changes.
+
+**Amended 2026-12-23:** optional real-motion mode adds exact-name wake checks,
+bounded event draining, RTC-guarded wake attribution/recovery hold and the
+maintenance presence hold under ADR 0014. Existing configurations retain their
+previous defaults; vendor-bench observations remain non-production evidence.

@@ -129,6 +129,7 @@ compile_supervisor()
 			"$PROJECT_ROOT/panel_supervisor/src/offline_solar_calculator.cpp" \
 			"$PROJECT_ROOT/panel_supervisor/src/panel_supervisord_config.cpp" \
 			"$PROJECT_ROOT/panel_supervisor/src/rate_limited_stop_aware_suspend.cpp" \
+			"$PROJECT_ROOT/panel_supervisor/src/rtc_guarded_suspend.cpp" \
 			"$PROJECT_ROOT/panel_supervisor/src/suspend_mode.cpp" \
 			"$PROJECT_ROOT/panel_supervisor/src/sysfs_backlight.cpp" \
 			"$PROJECT_ROOT/panel_supervisor/src/sysfs_suspend.cpp" \
@@ -174,6 +175,8 @@ compile_supervisor()
 		panel_supervisord_config \
 		daemon_stop_controller \
 		rate_limited_stop_aware_suspend \
+		rtc_guarded_suspend \
+		file_held_presence_source \
 		capture_closure \
 		sysfs_backlight \
 		sysfs_suspend \
@@ -247,6 +250,8 @@ compile_supervisor()
 		panel_supervisord_config \
 		daemon_stop_controller \
 		rate_limited_stop_aware_suspend \
+		rtc_guarded_suspend \
+		file_held_presence_source \
 		capture_closure \
 		sysfs_backlight \
 		sysfs_suspend \

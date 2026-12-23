@@ -313,6 +313,46 @@ bool touch_presence_is_optional_bounded_and_needs_the_touch_observer()
 	return true;
 }
 
+bool motion_guard_configuration_is_explicit_and_complete()
+{
+	auto fields = complete_configuration();
+	TEST_REQUIRE(!PanelSupervisordConfig::create(fields).value().rtc_guard().has_value());
+	fields.erase("BHP_PANEL_SUPERVISOR_PRESENCE_INPUT_PATH");
+	fields["BHP_PANEL_SUPERVISOR_PRESENCE_INPUT_NAME"] = "verified-front-proximity";
+	fields["BHP_PANEL_SUPERVISOR_SUSPEND_MODE"] = "mem";
+	fields["BHP_PANEL_SUPERVISOR_POWER_STATE_PATH"] = "/sys/power/state";
+	fields["BHP_PANEL_SUPERVISOR_MEM_SLEEP_PATH"] = "/sys/power/mem_sleep";
+	fields["BHP_PANEL_SUPERVISOR_MEM_SLEEP_STATE"] = "deep";
+	fields["BHP_PANEL_SUPERVISOR_SUSPEND_RETRY_BACKOFF_MILLISECONDS"] = "60000";
+	fields["BHP_PANEL_SUPERVISOR_PRESENCE_REQUIRE_WAKE"] = "1";
+	fields["BHP_PANEL_SUPERVISOR_PRESENCE_EVENT_QUEUE"] = "1";
+	fields["BHP_PANEL_SUPERVISOR_MAINTENANCE_AWAKE_PATH"] = "/run/house-panel/maintenance-awake";
+	fields["BHP_PANEL_SUPERVISOR_RTC_WAKEALARM_PATH"] = "/sys/class/rtc/rtc0/wakealarm";
+	fields["BHP_PANEL_SUPERVISOR_RTC_SINCE_EPOCH_PATH"] = "/sys/class/rtc/rtc0/since_epoch";
+	fields["BHP_PANEL_SUPERVISOR_RTC_PROC_PATH"] = "/proc/driver/rtc";
+	fields["BHP_PANEL_SUPERVISOR_WAKE_IRQ_PATH"] = "/sys/power/pm_wakeup_irq";
+	fields["BHP_PANEL_SUPERVISOR_INTERRUPTS_PATH"] = "/proc/interrupts";
+	fields["BHP_PANEL_SUPERVISOR_PIR_IRQ_LABEL"] = "verified-pir-irq";
+	fields["BHP_PANEL_SUPERVISOR_RTC_IRQ_LABEL"] = "rtc alarm";
+	fields["BHP_PANEL_SUPERVISOR_RTC_FALLBACK_SECONDS"] = "120";
+	auto enabled = PanelSupervisordConfig::create(fields);
+	TEST_REQUIRE(enabled.has_value());
+	TEST_REQUIRE(enabled.value().rtc_guard().has_value());
+	TEST_REQUIRE(enabled.value().rtc_guard()->fallback_seconds == 120);
+	TEST_REQUIRE(enabled.value().presence_require_wake());
+	TEST_REQUIRE(enabled.value().presence_event_queue());
+	TEST_REQUIRE(enabled.value().maintenance_awake_path() == "/run/house-panel/maintenance-awake");
+	fields.erase("BHP_PANEL_SUPERVISOR_RTC_WAKEALARM_PATH");
+	TEST_REQUIRE(!PanelSupervisordConfig::create(fields).has_value());
+	fields["BHP_PANEL_SUPERVISOR_RTC_WAKEALARM_PATH"] = "/sys/class/rtc/rtc0/wakealarm";
+	fields["BHP_PANEL_SUPERVISOR_RTC_FALLBACK_SECONDS"] = "10";
+	TEST_REQUIRE(!PanelSupervisordConfig::create(fields).has_value());
+	fields["BHP_PANEL_SUPERVISOR_RTC_FALLBACK_SECONDS"] = "120";
+	fields["BHP_PANEL_SUPERVISOR_SUSPEND_MODE"] = "disabled";
+	TEST_REQUIRE(!PanelSupervisordConfig::create(fields).has_value());
+	return true;
+}
+
 using TestFunction = bool (*)();
 
 } // namespace
@@ -321,7 +361,7 @@ using TestFunction = bool (*)();
 int main()
 {
 	using namespace house_panel::supervisor;
-	const std::array<std::pair<std::string_view, TestFunction>, 10> tests{{
+	const std::array<std::pair<std::string_view, TestFunction>, 11> tests{{
 		{"complete configuration", complete_configuration_populates_every_runtime_value},
 		{"missing configuration",
 		 missing_configuration_reports_all_required_fields_before_action},
@@ -335,6 +375,7 @@ int main()
 		{"mem_sleep variant", mem_suspend_requires_an_explicit_mem_sleep_variant},
 		{"media broker uid", media_broker_uid_is_optional_exact_and_distinct},
 		{"touch presence", touch_presence_is_optional_bounded_and_needs_the_touch_observer},
+		{"motion guard configuration", motion_guard_configuration_is_explicit_and_complete},
 	}};
 	for (const auto &[name, test] : tests) {
 		if (!test()) {

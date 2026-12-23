@@ -47,7 +47,9 @@ SupervisorError fixture_error(const ErrorCode code, const std::string &message,
 
 } // namespace
 
-Result<EvdevPresenceSource> EvdevPresenceSource::create(std::string input_device_path)
+Result<EvdevPresenceSource> EvdevPresenceSource::create(std::string input_device_path,
+                                                        bool require_wake_enabled,
+                                                        bool queue_motion_events)
 {
 	if (!is_explicit_fixture_path(input_device_path)) {
 		return Result<EvdevPresenceSource>::failure(SupervisorError(
@@ -55,12 +57,14 @@ Result<EvdevPresenceSource> EvdevPresenceSource::create(std::string input_device
 			"Failed to create fake evdev presence source because its fixture path is not explicit",
 			{{"input_device_path", "must_be_absolute_and_placeholder_free"}}));
 	}
-	return Result<EvdevPresenceSource>::success(
-		EvdevPresenceSource(std::move(input_device_path), {}));
+	return Result<EvdevPresenceSource>::success(EvdevPresenceSource(
+		std::move(input_device_path), {}, require_wake_enabled, queue_motion_events));
 }
 
 Result<EvdevPresenceSource>
-EvdevPresenceSource::create_from_exact_device_name(std::string exact_device_name)
+EvdevPresenceSource::create_from_exact_device_name(std::string exact_device_name,
+                                                   bool require_wake_enabled,
+                                                   bool queue_motion_events)
 {
 	if (!is_explicit_fixture_name(exact_device_name)) {
 		return Result<EvdevPresenceSource>::failure(SupervisorError(
@@ -69,15 +73,36 @@ EvdevPresenceSource::create_from_exact_device_name(std::string exact_device_name
 			{{"exact_device_name",
 			  "must_be_1_to_255_bytes_control_character_free_and_placeholder_free"}}));
 	}
-	return Result<EvdevPresenceSource>::success(
-		EvdevPresenceSource({}, std::move(exact_device_name)));
+	return Result<EvdevPresenceSource>::success(EvdevPresenceSource(
+		{}, std::move(exact_device_name), require_wake_enabled, queue_motion_events));
 }
 
 EvdevPresenceSource::EvdevPresenceSource(std::string input_device_path,
-					 std::string exact_device_name)
-	: input_device_path_(std::move(input_device_path)),
-	  exact_device_name_(std::move(exact_device_name))
+                                         std::string exact_device_name,
+                                         const bool require_wake_enabled,
+                                         const bool queue_motion_events)
+    : input_device_path_(std::move(input_device_path)),
+      exact_device_name_(std::move(exact_device_name)),
+      require_wake_enabled_(require_wake_enabled), queue_motion_events_(queue_motion_events)
 {
+}
+
+Result<void> EvdevPresenceSource::ensure_event_queue()
+{
+	(void)queue_motion_events_;
+	return Result<void>::success();
+}
+
+Result<void> EvdevPresenceSource::verify_wake_capability()
+{
+	(void)require_wake_enabled_;
+	return Result<void>::success();
+}
+
+Result<bool> EvdevPresenceSource::drain_motion_events()
+{
+	(void)queue_motion_events_;
+	return Result<bool>::success(false);
 }
 
 Result<bool> EvdevPresenceSource::presence_detected()

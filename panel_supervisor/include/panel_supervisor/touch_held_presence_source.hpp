@@ -13,8 +13,9 @@ namespace house_panel::supervisor {
  * Presence is the inner source's, or a touch contact that started less than `hold` ago.
  *
  * Off unless BHP_PANEL_SUPERVISOR_TOUCH_PRESENCE_SECONDS is set. The bench tier (ADR 0014)
- * sets it because it has no PIR; production leaves it unset until the PIR's policy is
- * measured. An inner failure stays a failure, never absence, whatever the touch says.
+ * uses its simulated touch hold or the real-motion inactivity timeout; production leaves it
+ * unset until the PIR's policy is measured. An inner failure stays a failure, never absence,
+ * whatever the touch says.
  */
 class TouchHeldPresenceSource final : public PresenceSource {
 public:

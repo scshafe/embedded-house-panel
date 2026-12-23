@@ -1,6 +1,7 @@
 #pragma once
 
 #include "panel_supervisor/result.hpp"
+#include "panel_supervisor/rtc_guarded_suspend.hpp"
 #include "panel_supervisor/supervisor_config.hpp"
 #include "panel_supervisor/suspend_mode.hpp"
 #include "panel_supervisor/touch_runtime_configuration.hpp"
@@ -72,6 +73,10 @@ public:
 	 * contact keeps presence for this long (TouchHeldPresenceSource). Unset in production.
 	 */
 	[[nodiscard]] const std::optional<std::chrono::seconds> &touch_presence_hold() const noexcept { return touch_presence_hold_; }
+	[[nodiscard]] const std::optional<RtcGuardedSuspendConfig> &rtc_guard() const noexcept { return rtc_guard_; }
+	[[nodiscard]] const std::string &maintenance_awake_path() const noexcept { return maintenance_awake_path_; }
+	[[nodiscard]] bool presence_require_wake() const noexcept { return presence_require_wake_; }
+	[[nodiscard]] bool presence_event_queue() const noexcept { return presence_event_queue_; }
 
 private:
 	std::optional<TouchRuntimeConfiguration> touch_configuration_;
@@ -87,7 +92,11 @@ private:
 			       std::string power_state_path, std::string mem_sleep_path,
 			       std::string mem_sleep_state,
 			       std::chrono::milliseconds poll_interval,
-			       std::chrono::milliseconds suspend_retry_backoff);
+			       std::chrono::milliseconds suspend_retry_backoff,
+			       std::optional<RtcGuardedSuspendConfig> rtc_guard,
+			       std::string maintenance_awake_path,
+			       bool presence_require_wake,
+			       bool presence_event_queue);
 
 	SupervisorConfig supervisor_config_;
 	double latitude_degrees_;
@@ -104,6 +113,10 @@ private:
 	std::string mem_sleep_state_;
 	std::chrono::milliseconds poll_interval_;
 	std::chrono::milliseconds suspend_retry_backoff_;
+	std::optional<RtcGuardedSuspendConfig> rtc_guard_;
+	std::string maintenance_awake_path_;
+	bool presence_require_wake_ = false;
+	bool presence_event_queue_ = false;
 };
 
 } // namespace house_panel::supervisor

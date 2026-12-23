@@ -40,6 +40,8 @@ enum class ErrorCode {
 	EvdevDeviceNameQueryFailed,
 	EvdevDeviceNotFound,
 	EvdevDeviceAmbiguous,
+	EvdevEventReadFailed,
+	EvdevWakeCapabilityMissing,
 	BacklightConfigurationInvalid,
 	BacklightMaximumReadFailed,
 	BacklightMaximumInvalid,
@@ -73,6 +75,10 @@ enum class ErrorCode {
 	MediaTerminationFailed,
 	MediaWindowUnavailable,
 	MediaWindowProtocolFailed,
+	RtcAlarmRefused,
+	RtcAlarmVerificationFailed,
+	WakeAttributionFailed,
+	WakeRecoveryOccurred,
 };
 
 /** Returns the stable dot-delimited machine code for an ErrorCode. */
