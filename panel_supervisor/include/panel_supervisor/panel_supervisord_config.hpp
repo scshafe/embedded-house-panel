@@ -77,6 +77,7 @@ public:
 	[[nodiscard]] const std::string &maintenance_awake_path() const noexcept { return maintenance_awake_path_; }
 	[[nodiscard]] bool presence_require_wake() const noexcept { return presence_require_wake_; }
 	[[nodiscard]] bool presence_event_queue() const noexcept { return presence_event_queue_; }
+	[[nodiscard]] const std::optional<std::chrono::seconds> &activity_deadline() const noexcept { return activity_deadline_; }
 
 private:
 	std::optional<TouchRuntimeConfiguration> touch_configuration_;
@@ -96,7 +97,8 @@ private:
 			       std::optional<RtcGuardedSuspendConfig> rtc_guard,
 			       std::string maintenance_awake_path,
 			       bool presence_require_wake,
-			       bool presence_event_queue);
+			       bool presence_event_queue,
+			       std::optional<std::chrono::seconds> activity_deadline);
 
 	SupervisorConfig supervisor_config_;
 	double latitude_degrees_;
@@ -117,6 +119,7 @@ private:
 	std::string maintenance_awake_path_;
 	bool presence_require_wake_ = false;
 	bool presence_event_queue_ = false;
+	std::optional<std::chrono::seconds> activity_deadline_;
 };
 
 } // namespace house_panel::supervisor

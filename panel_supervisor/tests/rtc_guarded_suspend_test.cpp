@@ -21,6 +21,8 @@ constexpr const char *kWakealarm = "/sys/class/rtc/rtc0/wakealarm";
 constexpr const char *kEpoch = "/sys/class/rtc/rtc0/since_epoch";
 constexpr const char *kRtcProc = "/proc/driver/rtc";
 constexpr const char *kWakeIrq = "/sys/power/pm_wakeup_irq";
+constexpr const char *kWakeupCount = "/sys/power/wakeup_count";
+constexpr const char *kRtcDeviceWake = "/sys/class/rtc/rtc0/device/power/wakeup";
 constexpr const char *kInterrupts = "/proc/interrupts";
 
 enum class Source { pir, rtc, other };
@@ -37,7 +39,20 @@ struct World {
 	std::string alarm_irq = "no";
 	std::string alarm_pending = "no";
 	bool invalid_arm_readback = false;
+	bool alarm_changed_on_request = false;
+	bool fail_wakeup_count_write = false;
+	bool fail_wake_irq_read = false;
+	std::string rtc_wake = "enabled";
 	std::vector<std::pair<std::string, std::string>> writes;
+
+	std::vector<std::string> alarm_writes() const
+	{
+		std::vector<std::string> values;
+		for (const auto &[path, value] : writes) {
+			if (path == kWakealarm) values.push_back(value);
+		}
+		return values;
+	}
 
 	std::string interrupts() const
 	{
@@ -53,7 +68,15 @@ struct World {
 			if (path == kWakealarm) return Result<std::string>::success(wakealarm);
 			if (path == kEpoch) return Result<std::string>::success(std::to_string(epoch) + "\n");
 			if (path == kInterrupts) return Result<std::string>::success(interrupts());
-			if (path == kWakeIrq) return Result<std::string>::success(wake_irq);
+			if (path == kWakeIrq) {
+				if (fail_wake_irq_read) {
+					return Result<std::string>::failure(SupervisorError(
+						ErrorCode::RtcAlarmRefused, "synthetic wake IRQ read failure", {}));
+				}
+				return Result<std::string>::success(wake_irq);
+			}
+			if (path == kWakeupCount) return Result<std::string>::success("0\n");
+			if (path == kRtcDeviceWake) return Result<std::string>::success(rtc_wake + "\n");
 			if (path == kRtcProc) {
 				return Result<std::string>::success("alarm_IRQ : " + alarm_irq + "\nalrm_pending : " + alarm_pending + "\n");
 			}
@@ -62,6 +85,13 @@ struct World {
 		};
 		result.write_text = [this](const std::string &path, const std::string &value) -> Result<void> {
 			writes.emplace_back(path, value);
+			if (path == kWakeupCount) {
+				if (fail_wakeup_count_write) {
+					return Result<void>::failure(SupervisorError(
+						ErrorCode::RtcAlarmRefused, "synthetic wakeup_count refusal", {}));
+				}
+				return Result<void>::success();
+			}
 			if (path != kWakealarm) {
 				return Result<void>::failure(SupervisorError(
 					ErrorCode::RtcAlarmRefused, "unexpected write", {{"path", path}}));
@@ -104,6 +134,7 @@ public:
 			world_.wake_irq = "99";
 			break;
 		}
+		if (world_.alarm_changed_on_request) world_.wakealarm = "999999";
 		return Result<void>::success();
 	}
 
@@ -115,8 +146,8 @@ private:
 
 RtcGuardedSuspendConfig config()
 {
-	return RtcGuardedSuspendConfig{kWakealarm, kEpoch, kRtcProc, kWakeIrq, kInterrupts,
-	                               "pir-test", "rtc alarm", 120};
+	return RtcGuardedSuspendConfig{kWakealarm, kEpoch, kRtcProc, kRtcDeviceWake,
+	                               kWakeIrq, kWakeupCount, kInterrupts, "pir-test", "rtc alarm", 120};
 }
 
 bool existing_alarm_is_preserved_and_suspend_is_refused()
@@ -147,9 +178,10 @@ bool verified_pir_wake_cleans_only_the_owned_alarm()
 	TEST_REQUIRE(guard.has_value());
 	TEST_REQUIRE(guard.value()->request_suspend().has_value());
 	TEST_REQUIRE(inner.calls == 1);
-	TEST_REQUIRE(world.writes.size() == 2);
-	TEST_REQUIRE(world.writes[0] == std::make_pair(std::string(kWakealarm), std::string("+120")));
-	TEST_REQUIRE(world.writes[1] == std::make_pair(std::string(kWakealarm), std::string("0")));
+	const auto alarm_writes = world.alarm_writes();
+	TEST_REQUIRE(alarm_writes.size() == 2);
+	TEST_REQUIRE(alarm_writes[0] == "+120");
+	TEST_REQUIRE(alarm_writes[1] == "0");
 	TEST_REQUIRE(world.wakealarm.empty());
 	TEST_REQUIRE(world.alarm_irq == "no");
 	TEST_REQUIRE(output.str().find("rtc_guard_wake_observed") != std::string::npos);
@@ -169,8 +201,7 @@ bool invalid_arm_readback_prevents_the_inner_suspend()
 	TEST_REQUIRE(!result);
 	TEST_REQUIRE(result.error().code() == ErrorCode::RtcAlarmVerificationFailed);
 	TEST_REQUIRE(inner.calls == 0);
-	TEST_REQUIRE(world.writes.size() == 2);
-	TEST_REQUIRE(world.writes.back().second == "0");
+	TEST_REQUIRE(world.alarm_writes() == std::vector<std::string>{"+120"});
 	return true;
 }
 
@@ -200,6 +231,65 @@ bool rtc_recovery_inhibits_resleep_until_new_motion()
 	return true;
 }
 
+bool changed_alarm_expiry_is_preserved_without_a_clear_or_retry()
+{
+	World world;
+	world.alarm_changed_on_request = true;
+	FakeSuspend inner(world);
+	std::ostringstream output;
+	bhp::StructuredLogger logger("test", output);
+	auto guard = RtcGuardedSuspend::create(inner, config(), logger, world.ports());
+	TEST_REQUIRE(guard.has_value());
+	auto result = guard.value()->request_suspend();
+	TEST_REQUIRE(!result);
+	TEST_REQUIRE(result.error().code() == ErrorCode::RtcAlarmVerificationFailed);
+	TEST_REQUIRE(inner.calls == 1);
+	TEST_REQUIRE(world.alarm_writes() == std::vector<std::string>{"+120"});
+	TEST_REQUIRE(world.wakealarm == "999999");
+	return true;
+}
+
+bool wakeup_count_refusal_prevents_the_inner_suspend()
+{
+	World world;
+	world.fail_wakeup_count_write = true;
+	FakeSuspend inner(world);
+	std::ostringstream output;
+	bhp::StructuredLogger logger("test", output);
+	auto guard = RtcGuardedSuspend::create(inner, config(), logger, world.ports());
+	TEST_REQUIRE(guard.has_value());
+	auto result = guard.value()->request_suspend();
+	TEST_REQUIRE(!result);
+	TEST_REQUIRE(inner.calls == 0);
+	TEST_REQUIRE(world.alarm_writes() == std::vector<std::string>({"+120", "0"}));
+	return true;
+}
+
+bool disabled_rtc_wake_and_post_resume_read_failure_inhibit_retry()
+{
+	World world;
+	world.rtc_wake = "disabled";
+	FakeSuspend inner(world);
+	std::ostringstream output;
+	bhp::StructuredLogger logger("test", output);
+	auto guard = RtcGuardedSuspend::create(inner, config(), logger, world.ports());
+	TEST_REQUIRE(guard.has_value());
+	auto disabled = guard.value()->request_suspend();
+	TEST_REQUIRE(!disabled);
+	TEST_REQUIRE(inner.calls == 0);
+	world.rtc_wake = "enabled";
+	world.fail_wake_irq_read = true;
+	auto failed = guard.value()->request_suspend();
+	TEST_REQUIRE(!failed);
+	TEST_REQUIRE(inner.calls == 1);
+	const auto writes = world.writes.size();
+	auto held = guard.value()->request_suspend();
+	TEST_REQUIRE(!held);
+	TEST_REQUIRE(inner.calls == 1);
+	TEST_REQUIRE(world.writes.size() == writes);
+	return true;
+}
+
 bool invalid_configuration_is_rejected_before_any_io()
 {
 	World world;
@@ -224,11 +314,14 @@ using TestFunction = bool (*)();
 int main()
 {
 	using namespace house_panel::supervisor;
-	const std::array<std::pair<std::string_view, TestFunction>, 5> tests{{
+	const std::array<std::pair<std::string_view, TestFunction>, 8> tests{{
 		{"existing alarm", existing_alarm_is_preserved_and_suspend_is_refused},
 		{"PIR wake and cleanup", verified_pir_wake_cleans_only_the_owned_alarm},
 		{"invalid arm readback", invalid_arm_readback_prevents_the_inner_suspend},
 		{"RTC recovery hold", rtc_recovery_inhibits_resleep_until_new_motion},
+		{"changed alarm expiry", changed_alarm_expiry_is_preserved_without_a_clear_or_retry},
+		{"wakeup_count refusal", wakeup_count_refusal_prevents_the_inner_suspend},
+		{"RTC wake and resume failures", disabled_rtc_wake_and_post_resume_read_failure_inhibit_retry},
 		{"invalid configuration", invalid_configuration_is_rejected_before_any_io},
 	}};
 	for (const auto &[name, test] : tests) {

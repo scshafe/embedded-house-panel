@@ -70,7 +70,9 @@ PresentationOutcome TouchObservationRuntime::await_presentation(const PendingPre
 	auto outcome = lifecycle_.await_presentation(pending, deadline);
 	// Events queued while display commitment was pending cannot attest the new frame.
 	if (!source_failed_) {
-		auto drained = source_->drain([](const RawTouchContact &) {});
+		auto drained = source_->drain([this](const RawTouchContact &) {
+			last_touch_activity_ = std::chrono::steady_clock::now();
+		});
 		if (!drained) { source_failed_ = true; pending_error_ = drained.error(); }
 		source_->cancel_until_idle();
 	}
@@ -128,7 +130,8 @@ Result<void> TouchObservationRuntime::poll_touch() {
 	if (source_failed_) return Result<void>::success();
 	std::optional<SupervisorError> delivery_error;
 	auto drained = source_->drain([&](const RawTouchContact &contact) {
-		if (contact.state == touch::ContactState::Started) last_contact_started_ = std::chrono::steady_clock::now();
+		last_touch_activity_ = std::chrono::steady_clock::now();
+		if (contact.state == touch::ContactState::Started) last_contact_started_ = last_touch_activity_;
 		if (delivery_error) return;
 		auto result = observe(contact);
 		if (!result) delivery_error = result.error();

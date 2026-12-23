@@ -176,6 +176,7 @@ compile_supervisor()
 		daemon_stop_controller \
 		rate_limited_stop_aware_suspend \
 		rtc_guarded_suspend \
+		activity_presence_source \
 		file_held_presence_source \
 		capture_closure \
 		sysfs_backlight \
@@ -251,6 +252,7 @@ compile_supervisor()
 		daemon_stop_controller \
 		rate_limited_stop_aware_suspend \
 		rtc_guarded_suspend \
+		activity_presence_source \
 		file_held_presence_source \
 		capture_closure \
 		sysfs_backlight \

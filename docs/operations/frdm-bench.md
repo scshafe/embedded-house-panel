@@ -44,30 +44,39 @@ With `presence_mode: motion`:
 - The supervisor resolves the real PIR by its exact configured input name,
   requires wake capability, reads real switch state, and drains real motion
   events. It never hard-codes an event number or substitutes the simulator.
-- `inactivity_seconds` (provisional default 300) is the inactivity deadline.
-  Real motion and touch each restart it. `awake` and
-  `touch_presence_seconds` are rejected in this mode, so awake hours cannot
-  keep a motion-mode panel on.
-- After the deadline, the supervisor selects deep `mem` suspend on this bench,
-  verifies capture closure, arms the RTC recovery guard, and suspends. Real PIR
-  wake and the existing retry backoff are required before another cycle.
-- The RTC guard refuses a pre-existing alarm, verifies its fresh alarm before
-  suspend, and cleans only that alarm. An RTC or unattributed wake inhibits
-  further suspend until new motion is observed. Sensor, RTC, capture or power
-  failures keep the OS awake; they are not treated as absence.
+- `inactivity_seconds` (provisional default 300) is the **total** monotonic
+  deadline from the last motion or touch, including process startup. It does
+  not add a second grace interval: policy grace is zero. Touch timestamps are
+  retained after release and through presentation waits, and motion resets the
+  same deadline. `awake` and `touch_presence_seconds` are rejected in this mode.
+- After the deadline, capture closure completes before a final activity and
+  maintenance recheck. Only then does the supervisor arm and verify the RTC
+  guard, complete the kernel `wakeup_count` handshake when supported, and write
+  deep `mem`. Late activity vetoes the request instead of sleeping.
+- The RTC guard refuses a pre-existing alarm, compares its owned expiry before
+  clearing, preserves a different alarm, and treats fired/empty as safe.
+  `rtc_fallback_seconds` defaults to 3600. RTC or unattributed wake inhibits
+  further suspend until new motion is observed. The panel stays dark after RTC
+  recovery and real motion restores presentation promptly. Maintenance keeps
+  acquiring the real sensor and never hides failures.
+- `wakeup_count` closes the kernel-side wake-event race where supported. A
+  platform without it still has a small userspace activity race; the adapter
+  logs that limitation rather than blocking indefinitely or claiming a perfect
+  guarantee. Sensor, RTC, capture or power failures keep the OS awake.
 - Motion observations remain `bench_not_gate_evidence`, not production
   defaults. The board profile is unchanged.
 
 **Day and night.** These come from the supervisor's solar calculation at the
 configured location, so the panel turns red after sunset.
 
-**Weather.** This install uses the existing offline fixture source and keeps
-its bounded state in `/opt/house-panel/state/weather`. It does not send the
-house location or public IP to a forecast or geolocation service. Enabling
-live weather is a separate explicit owner authorization, not a side effect of
-motion mode or application installation.
+**Weather** (ADR 0015). The UI fetches the day's forecast from Open-Meteo and
+may determine an approximate location from its public address, as the owner
+already accepted. B1 latitude/longitude values are never supplied to weather
+or any other external service.
+- **State:** settings and the last forecast stay in
+  `/opt/house-panel/state/weather`.
 - **The menu:** a tap on the forecast on the day bar opens the existing units,
-  sunrise/sunset and place interface without enabling network access.
+  sunrise/sunset and place interface.
 - **Day and night** still follow `bench.json`'s location locally, not the
   weather place.
 
@@ -121,7 +130,7 @@ itself.
 - **`touch_presence_seconds`:** optional, 1 to 3600, simulated mode only.
 - **`presence_mode`:** optional, `simulated` (default) or `motion`.
 - **`inactivity_seconds`:** motion only, 30 to 3600; provisional default 300.
-- **`rtc_fallback_seconds`:** motion only, 30 to 3600; default 120.
+- **`rtc_fallback_seconds`:** motion only, 30 to 3600; default 3600.
 - **`suspend_retry_backoff_seconds`:** motion only, 10 to 300; default 60.
 
 Either give the agent the five values, or run this from the PC with yours:
@@ -135,7 +144,7 @@ EOF
 
 For motion mode, omit `awake` and `touch_presence_seconds` and add, for
 example, `"presence_mode": "motion", "inactivity_seconds": 300,
-"rtc_fallback_seconds": 120, "suspend_retry_backoff_seconds": 60` to the same
+"rtc_fallback_seconds": 3600, "suspend_retry_backoff_seconds": 60` to the same
 private file. These are provisional bench settings, not production defaults.
 
 The file names the house's location, so it never enters Git. Until it
@@ -175,11 +184,14 @@ In a coordinated owner session, stage `bench_board.py` under `/tmp` and run:
 python3 -I /tmp/bhp-bench-motion/bench_board.py verify-motion 30
 ```
 
-Stay clear initially, then walk past the sensor and allow each assertion to
-release. The command resolves the real input dynamically and writes a bounded
-proof only under `/run/house-panel`. It requires real assert/release events,
-IRQ progress, enabled wake and a healthy, alarm-free RTC. It does not grab the
-input, use the simulator, suspend, or change persistent configuration.
+Stay clear initially and wait for the `motion_listening` cue, then walk past
+the sensor and allow the assertion to release. The command resolves the real
+input dynamically and writes a bounded proof only under `/run/house-panel`.
+A clean assert/release pair with matching IRQ progress and an advancing RTC
+completes immediately instead of waiting for the full window. The listening
+window may be up to 24 hours with bounded memory; disconnects, partial events,
+missing edges, or an inactive RTC never pass. It does not grab the input, use
+the simulator, suspend, or change persistent configuration.
 
 `install` refuses motion mode without fresh proof for the current boot. The
 first `prepare` stores that vendor-tier proof under `/opt/house-panel/state`;
@@ -209,9 +221,10 @@ Each board command keeps its record under
 ### Maintenance while retaining SSH
 
 As root on the board, create `/run/house-panel/maintenance-awake` with `touch`.
-The next supervisor poll treats this as present without consulting or
-simulating the sensor, so the application and SSH stay awake for maintenance.
-Remove the file to restore normal motion policy. This runtime file disappears
+The next supervisor poll treats this as present while still draining and
+checking the real sensor, so the application and SSH stay awake for maintenance
+and sensor failures remain visible. Remove the file to restore normal motion
+policy. This runtime file disappears
 on reboot and changes no OS power setting, systemd unit or persistent config.
 Its transitions are logged without environment contents.
 
@@ -242,7 +255,9 @@ Run `ssh root@192.168.50.15 systemctl restart bhp-bench.target`. That runs
 ## Undoing it
 
 - **`uninstall`** stops and removes the bench and gives weston back as it
-  was. `/etc/house-panel` stays. The stop-aware supervisor suppresses a new
+  was. `/etc/house-panel` stays. It does not parse B1, so malformed B1 cannot
+  block removal or weston restoration. Optional services retain their
+  `ConditionPathExists` guards. The stop-aware supervisor suppresses a new
   suspend during shutdown, and the RTC decorator clears only an alarm it owns.
 - **`--purge`** also removes the tokens, queues and stored motion proof under
   `state/`; the next motion install then requires a new proof.

@@ -144,20 +144,28 @@ The production slice includes:
   refuses without consuming. The wire format is
   `shared/media_window_protocol`. The capture-closure gate below stays the
   backstop: the window asks the broker to stop, the gate proves it did.
-- `RtcGuardedSuspend`, an opt-in decorator after capture closure and before
-  rate limiting. It refuses any pre-existing RTC alarm, reads and confirms the
-  fresh recovery alarm before allowing the inner suspend, clears only that
-  alarm, and attributes resume through `/sys/power/pm_wakeup_irq` plus exact
-  IRQ-label counters. PIR wake requires both the configured IRQ identity and a
-  counter increase. RTC or unattributed wake inhibits another suspend until a
-  later PIR counter increase clears the hold, preventing a resume loop.
-- `FileHeldPresenceSource`, an optional root-created runtime maintenance hold.
-  While the exact regular file exists, presence is held without consulting the
-  sensor and both the application and SSH stay awake. Removing it restores the
-  inner source; hold transitions are logged without file contents.
-- `CaptureClosureGatedSuspend`, which wraps `SysfsSuspend` whenever suspend is
-  enabled. After the display is blank and immediately before the suspend-state
-  write, `ProcfsCaptureClosureProbe` reads two kernel-visible signals: every
+- `RtcGuardedSuspend`, an opt-in decorator inside the final activity gate. It
+  requires RTC device wake to be enabled, refuses any pre-existing RTC alarm,
+  reads and confirms the fresh recovery alarm before allowing the inner
+  suspend, and uses the kernel `wakeup_count` handshake when configured. It
+  clears only the exact owned expiry, treats an already-fired/empty alarm as
+  safe, and never clears or retries against a different alarm. PIR wake
+  requires both the configured IRQ identity and a counter increase. RTC,
+  unattributed wake, or post-resume read failure inhibits another suspend until
+  a later PIR counter increase clears the hold, preventing a resume loop.
+- `ActivityPresenceSource` and `ActivityGateSuspend`, the optional shared
+  activity deadline and final veto. The source starts its monotonic deadline at
+  process start, resets it only for real motion or retained touch timestamps,
+  and always acquires the real sensor even during maintenance. The gate runs
+  after capture closure and immediately before the RTC decorator, so late
+  activity prevents the inner power write. Policy grace is zero in this mode.
+- `FileHeldPresenceSource`, the legacy optional runtime maintenance hold for
+  configurations without an activity deadline. It is not used by the activity
+  source, which has its own sensor-checking maintenance behavior.
+- `CaptureClosureGatedSuspend`, which wraps the activity/RTC suspend chain
+  whenever suspend is enabled. After the display is blank and before the final
+  activity and RTC checks, `ProcfsCaptureClosureProbe` reads two kernel-visible
+  signals: every
   `/proc/asound/card*/pcm*c/sub*/status` (anything but exactly `closed` is
   open) and every process descriptor linked to `/dev/snd/pcmC*D*c`. Broker
   telemetry is never consulted. Open capture takes the bounded termination
@@ -216,14 +224,17 @@ Set every required variable:
 | `BHP_PANEL_SUPERVISOR_SUSPEND_RETRY_BACKOFF_MILLISECONDS` | Required for enabled suspend; 1,000 through 300,000 milliseconds |
 | `BHP_PANEL_SUPERVISOR_MEDIA_BROKER_UID` | Optional; the media broker's exact nonzero service UID, distinct from the UI UID. Enables the capture-closure termination path; unset, open capture refuses every suspend |
 | `BHP_PANEL_SUPERVISOR_MEDIA_WINDOW_SOCKET` | Optional; requires the broker UID and the touch observer. The socket where the broker reads the lifecycle window and claims touch observations (`MediaWindowEndpoint`) |
-| `BHP_PANEL_SUPERVISOR_TOUCH_PRESENCE_SECONDS` | Optional, 1–3600; requires the touch observer. A raw touch contact, in any state, keeps presence for this many seconds on top of the presence input (`TouchHeldPresenceSource`); a presence-input failure is still a failure. The bench uses its simulated touch hold or the motion inactivity timeout; production leaves it unset |
+| `BHP_PANEL_SUPERVISOR_TOUCH_PRESENCE_SECONDS` | Optional, 1–3600; requires the touch observer. Legacy simulated touch hold on top of the presence input (`TouchHeldPresenceSource`); a presence-input failure is still a failure. Rejected with an activity deadline |
 | `BHP_PANEL_SUPERVISOR_PRESENCE_REQUIRE_WAKE` | Optional `0` or `1`; `1` requires the dynamically selected input's wake capability on every state acquisition |
 | `BHP_PANEL_SUPERVISOR_PRESENCE_EVENT_QUEUE` | Optional `0` or `1`; `1` enables the bounded persistent motion-event drain without changing default adapter behavior |
+| `BHP_PANEL_SUPERVISOR_ACTIVITY_DEADLINE_SECONDS` | Optional 30–3600 seconds; requires grace zero and the touch observer, and rejects the legacy touch hold. One total monotonic deadline from startup and the latest real motion or retained touch activity |
 | `BHP_PANEL_SUPERVISOR_MAINTENANCE_AWAKE_PATH` | Optional absolute regular-file path for the root-controlled runtime maintenance hold |
 | `BHP_PANEL_SUPERVISOR_RTC_WAKEALARM_PATH` | RTC guard group; exactly `/sys/class/rtc/rtc0/wakealarm` |
 | `BHP_PANEL_SUPERVISOR_RTC_SINCE_EPOCH_PATH` | RTC guard group; exactly `/sys/class/rtc/rtc0/since_epoch` |
 | `BHP_PANEL_SUPERVISOR_RTC_PROC_PATH` | RTC guard group; exactly `/proc/driver/rtc` |
+| `BHP_PANEL_SUPERVISOR_RTC_DEVICE_WAKE_PATH` | RTC guard group; exactly `/sys/class/rtc/rtc0/device/power/wakeup`, required to read `enabled` |
 | `BHP_PANEL_SUPERVISOR_WAKE_IRQ_PATH` | RTC guard group; exactly `/sys/power/pm_wakeup_irq` |
+| `BHP_PANEL_SUPERVISOR_WAKEUP_COUNT_PATH` | Optional RTC guard field; exactly `/sys/power/wakeup_count` when the kernel handshake is supported. Without it, the adapter logs a residual userspace activity race |
 | `BHP_PANEL_SUPERVISOR_INTERRUPTS_PATH` | RTC guard group; exactly `/proc/interrupts` |
 | `BHP_PANEL_SUPERVISOR_PIR_IRQ_LABEL` | RTC guard group; exact PIR IRQ label, never a hard-coded IRQ number |
 | `BHP_PANEL_SUPERVISOR_RTC_IRQ_LABEL` | RTC guard group; exact RTC alarm IRQ label |
@@ -337,6 +348,10 @@ without forwarding; only subsequent contacts on that exact day/present
 commitment can yield observations. Disconnect, absence/grace, night, suspend
 preparation, backpressure, and contact failure invalidate evidence. Authority
 duration comes from its own monotonic reads, never evdev or UI timestamps.
+`last_touch_activity` is separately updated for every raw contact, including
+contacts drained without forwarding during presentation waits, and is retained
+after release for the activity deadline. It never creates a redeemable touch
+observation or alters the legacy `last_contact_started` behavior.
 Start/update forwarding IDs cannot be redeemed; only completion registers the
 new unpredictable authority ID. Forwarding sequence numbers count all records.
 
@@ -368,13 +383,15 @@ backoff waits immediately interruptible. SIGINT/SIGTERM disables any new
 suspend write during the final resume and lets the foreground process exit
 instead of immediately sleeping again.
 
-The capture-closure gate runs after the rate-limit wait and before every
-suspend-state write, so a refused closure is a failed suspend request. When
-configured, the RTC decorator runs after that gate: no alarm is armed until
-capture closure and every earlier check has passed, and its fresh readback is
-verified before the inner state write. The existing backoff then spaces
-requests. RTC/unattributed recovery additionally holds further requests until
-new motion, rather than repeatedly timing out and resuspending.
+The capture-closure gate runs after the rate-limit wait, then the final
+activity gate rechecks motion, retained touch activity and maintenance before
+the RTC decorator. A late activity vetoes the request instead of sleeping.
+No alarm is armed until every earlier check has passed; its fresh readback and
+RTC wake state are verified before the optional `wakeup_count` handshake and
+inner state write. The existing backoff then spaces requests. RTC/unattributed
+recovery additionally holds further requests until new motion and keeps the
+display dark. Verified live motion resets the activity deadline and restores
+presentation promptly, so recovery cannot leave the application stuck off.
 
 The backoff controls a new suspend request after a successful suspend write has
 returned and resume recomputation still finds the room absent.
@@ -438,9 +455,11 @@ waits, fatal safety-blank behavior after a lit runtime state, preservation of
 primary and secondary blank-failure evidence, logging-stream failure, and
 failed, timed-out, or disconnected presentations continuing through exact-zero
 brightness to suspend. Focused RTC tests prove prior-alarm preservation, arm
-readback before the inner write, PIR/RTC attribution, owned cleanup and
-post-recovery motion gating; maintenance tests prove override and sensor-policy
-restoration without a host power action.
+readback before the inner write, PIR/RTC attribution, owned-expiry cleanup,
+changed-alarm preservation and post-recovery motion gating. Policy-level
+activity tests cover 299/300-second boundaries, late touch and motion, final
+suspend veto, maintenance sensor acquisition and prompt motion restoration
+without a host power action.
 Test-only injected file access stands in for sysfs where production path
 validation is intentionally exact; no host test claims target hardware evidence.
 

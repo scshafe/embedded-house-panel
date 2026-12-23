@@ -199,8 +199,14 @@ Result<std::unique_ptr<RtcGuardedSuspend>> RtcGuardedSuspend::create(
 	if (config.rtc_proc_path != "/proc/driver/rtc") {
 		invalid["rtc_proc_path"] = "must_be_exactly_/proc/driver/rtc";
 	}
+	if (config.rtc_device_wake_path != "/sys/class/rtc/rtc0/device/power/wakeup") {
+		invalid["rtc_device_wake_path"] = "must_be_exactly_/sys/class/rtc/rtc0/device/power/wakeup";
+	}
 	if (config.wake_irq_path != "/sys/power/pm_wakeup_irq") {
 		invalid["wake_irq_path"] = "must_be_exactly_/sys/power/pm_wakeup_irq";
+	}
+	if (!config.wakeup_count_path.empty() && config.wakeup_count_path != "/sys/power/wakeup_count") {
+		invalid["wakeup_count_path"] = "must_be_empty_or_exactly_/sys/power/wakeup_count";
 	}
 	if (config.interrupts_path != "/proc/interrupts") {
 		invalid["interrupts_path"] = "must_be_exactly_/proc/interrupts";
@@ -230,22 +236,59 @@ RtcGuardedSuspend::RtcGuardedSuspend(Suspend &inner, RtcGuardedSuspendConfig con
 
 Result<void> RtcGuardedSuspend::clear_owned_alarm() noexcept
 {
+	auto fail = [this](const ErrorCode code, const std::string &message,
+	                   std::map<std::string, std::string> context) {
+		alarm_armed_ = false;
+		owned_expiry_.reset();
+		return Result<void>::failure(guard_error(code, message, std::move(context)));
+	};
 	try {
+		auto current_result = ports_.read_text(config_.rtc_wakealarm_path);
+		if (!current_result) {
+			return fail(ErrorCode::RtcAlarmVerificationFailed,
+			            "Cannot verify the owned RTC alarm before cleanup; no clear was attempted",
+			            {{"operation", "rtc_guard.clear_read"}});
+		}
+		const auto current_text = trim(current_result.value());
+		if (current_text.empty()) {
+			alarm_armed_ = false;
+			owned_expiry_.reset();
+			return Result<void>::success();
+		}
+		if (!owned_expiry_) {
+			return fail(ErrorCode::RtcAlarmVerificationFailed,
+			            "No owned RTC expiry exists; no clear was attempted",
+			            {{"operation", "rtc_guard.clear_owned_alarm"}});
+		}
+		const auto current = parse_unsigned(current_text);
+		if (!current || *current != *owned_expiry_) {
+			return fail(ErrorCode::RtcAlarmVerificationFailed,
+			            "RTC alarm changed to a different expiry; the different alarm was preserved",
+			            {{"operation", "rtc_guard.clear_compare"}});
+		}
 		auto write_result = ports_.write_text(config_.rtc_wakealarm_path, "0");
-		if (!write_result) return write_result;
+		if (!write_result) {
+			alarm_armed_ = false;
+			owned_expiry_.reset();
+			return write_result;
+		}
 		auto readback = ports_.read_text(config_.rtc_wakealarm_path);
-		if (!readback) return Result<void>::failure(readback.error());
+		if (!readback) {
+			return fail(ErrorCode::RtcAlarmVerificationFailed,
+			            "Owned RTC alarm clear could not be confirmed; no retry was attempted",
+			            {{"operation", "rtc_guard.clear_confirm"}});
+		}
 		if (!trim(readback.value()).empty()) {
-			return Result<void>::failure(guard_error(
-				ErrorCode::RtcAlarmVerificationFailed, "Owned RTC alarm did not clear",
-				{{"operation", "rtc_guard.clear_owned_alarm"}}));
+			return fail(ErrorCode::RtcAlarmVerificationFailed,
+			            "Owned RTC alarm did not clear; no retry was attempted",
+			            {{"operation", "rtc_guard.clear_confirm"}});
 		}
 		alarm_armed_ = false;
+		owned_expiry_.reset();
 		return Result<void>::success();
 	} catch (...) {
-		return Result<void>::failure(guard_error(
-			ErrorCode::RtcAlarmVerificationFailed, "Unexpected owned RTC alarm cleanup failure",
-			{{"operation", "rtc_guard.clear_owned_alarm"}}));
+		return fail(ErrorCode::RtcAlarmVerificationFailed, "Unexpected owned RTC alarm cleanup failure",
+		            {{"operation", "rtc_guard.clear_owned_alarm"}});
 	}
 }
 
@@ -267,13 +310,20 @@ Result<void> RtcGuardedSuspend::refuse_recovery_hold()
 	return Result<void>::success();
 }
 
-Result<void> RtcGuardedSuspend::request_suspend()
+Result<void> RtcGuardedSuspend::check_readiness()
 {
 	if (auto hold = refuse_recovery_hold(); !hold) return hold;
-	auto pir_before = irq_observation(ports_, config_.interrupts_path, config_.pir_irq_label);
-	if (!pir_before) return Result<void>::failure(pir_before.error());
-	auto rtc_before = irq_observation(ports_, config_.interrupts_path, config_.rtc_irq_label);
-	if (!rtc_before) return Result<void>::failure(rtc_before.error());
+	auto pir = irq_observation(ports_, config_.interrupts_path, config_.pir_irq_label);
+	if (!pir) return Result<void>::failure(pir.error());
+	auto rtc = irq_observation(ports_, config_.interrupts_path, config_.rtc_irq_label);
+	if (!rtc) return Result<void>::failure(rtc.error());
+	auto rtc_wake = ports_.read_text(config_.rtc_device_wake_path);
+	if (!rtc_wake) return Result<void>::failure(rtc_wake.error());
+	if (trim(rtc_wake.value()) != "enabled") {
+		return Result<void>::failure(guard_error(
+			ErrorCode::RtcAlarmRefused, "RTC0 device wake is not enabled; suspend is refused",
+			{{"operation", "rtc_guard.device_wake"}}));
+	}
 	auto existing = ports_.read_text(config_.rtc_wakealarm_path);
 	if (!existing) return Result<void>::failure(existing.error());
 	auto alarm_irq = rtc_proc_value(ports_, config_.rtc_proc_path, "alarm_IRQ");
@@ -285,13 +335,30 @@ Result<void> RtcGuardedSuspend::request_suspend()
 			ErrorCode::RtcAlarmRefused, "Refusing to overwrite or inherit a pre-existing RTC alarm",
 			{{"operation", "rtc_guard.preflight"}, {"alarm_present", "true"}}));
 	}
-	auto epoch_before_text = ports_.read_text(config_.rtc_since_epoch_path);
-	if (!epoch_before_text) return Result<void>::failure(epoch_before_text.error());
-	if (!parse_unsigned(trim(epoch_before_text.value()))) {
+	auto epoch_text = ports_.read_text(config_.rtc_since_epoch_path);
+	if (!epoch_text) return Result<void>::failure(epoch_text.error());
+	if (!parse_unsigned(trim(epoch_text.value()))) {
 		return Result<void>::failure(guard_error(
 			ErrorCode::RtcAlarmRefused, "RTC epoch is not readable as an unsigned value",
 			{{"operation", "rtc_guard.preflight_epoch"}}));
 	}
+	if (!config_.wakeup_count_path.empty()) {
+		auto count = ports_.read_text(config_.wakeup_count_path);
+		if (!count) return Result<void>::failure(count.error());
+	}
+	return Result<void>::success();
+}
+
+Result<void> RtcGuardedSuspend::request_suspend()
+{
+	auto readiness = check_readiness();
+	if (!readiness) return readiness;
+	auto pir_before = irq_observation(ports_, config_.interrupts_path, config_.pir_irq_label);
+	if (!pir_before) return Result<void>::failure(pir_before.error());
+	auto rtc_before = irq_observation(ports_, config_.interrupts_path, config_.rtc_irq_label);
+	if (!rtc_before) return Result<void>::failure(rtc_before.error());
+	auto alarm_irq = rtc_proc_value(ports_, config_.rtc_proc_path, "alarm_IRQ");
+	auto alarm_pending = rtc_proc_value(ports_, config_.rtc_proc_path, "alrm_pending");
 	auto arm = ports_.write_text(config_.rtc_wakealarm_path, "+" + std::to_string(config_.fallback_seconds));
 	if (!arm) return arm;
 	alarm_armed_ = true;
@@ -318,9 +385,21 @@ Result<void> RtcGuardedSuspend::request_suspend()
 			"Fresh RTC alarm readback is invalid; the inner suspend was not requested",
 			{{"operation", "rtc_guard.arm_readback"}}));
 	}
+	owned_expiry_ = *due;
 	logger_.log(bhp::StructuredLogLevel::info, "rtc_guard_alarm_armed", kTraceId,
 	            {{"fallback_seconds", std::to_string(config_.fallback_seconds)},
 	             {"readback", "verified"}});
+	if (!config_.wakeup_count_path.empty()) {
+		auto count = ports_.read_text(config_.wakeup_count_path);
+		if (!count) return Result<void>::failure(count.error());
+		auto handshake = ports_.write_text(config_.wakeup_count_path, trim(count.value()));
+		if (!handshake) return handshake;
+		logger_.log(bhp::StructuredLogLevel::info, "rtc_guard_wakeup_count_armed", kTraceId,
+		            {{"handshake", "accepted"}});
+	} else {
+		logger_.log(bhp::StructuredLogLevel::warn, "rtc_guard_wakeup_count_unavailable", kTraceId,
+		            {{"limitation", "userspace_activity_race_remains"}});
+	}
 	auto suspend_result = inner_.request_suspend();
 	auto cleanup_result = clear_owned_alarm();
 	if (!suspend_result) {
@@ -338,9 +417,14 @@ Result<void> RtcGuardedSuspend::request_suspend()
 	auto pir_after = irq_observation(ports_, config_.interrupts_path, config_.pir_irq_label);
 	auto rtc_after = irq_observation(ports_, config_.interrupts_path, config_.rtc_irq_label);
 	auto wake_text = ports_.read_text(config_.wake_irq_path);
-	if (!pir_after) return Result<void>::failure(pir_after.error());
-	if (!rtc_after) return Result<void>::failure(rtc_after.error());
-	if (!wake_text) return Result<void>::failure(wake_text.error());
+	auto fail_resume = [this, &pir_before, &pir_after](const SupervisorError &error) {
+		recovery_hold_ = true;
+		recovery_pir_irq_count_ = pir_after ? pir_after.value().count : pir_before.value().count;
+		return Result<void>::failure(error);
+	};
+	if (!pir_after) return fail_resume(pir_after.error());
+	if (!rtc_after) return fail_resume(rtc_after.error());
+	if (!wake_text) return fail_resume(wake_text.error());
 	const auto wake_irq = parse_unsigned(trim(wake_text.value()));
 	if (wake_irq && *wake_irq == pir_before.value().number && pir_after.value().count > pir_before.value().count) {
 		logger_.log(bhp::StructuredLogLevel::info, "rtc_guard_wake_observed", kTraceId,

@@ -162,19 +162,25 @@ part of this ADR changes; the installation boundaries above do not.
   IRQ progress. Every start rechecks identity, wake capability, live state and
   RTC health. A simulator, awake-hours writer, or failed check cannot stand in
   for that proof.
-- The configurable inactivity timeout is provisionally 300 seconds. Real
-  motion and touch each restart it. Motion mode does not use awake hours or an
-  always-on daytime override.
+- The configurable inactivity timeout is provisionally 300 seconds **total**
+  from the last real motion or touch, including process startup. Motion and
+  retained touch activity reset the same monotonic deadline with no additional
+  grace period. Motion mode does not use awake hours or an always-on override.
 - The supervisor remains the only power-policy owner. Motion mode selects deep
   `mem` suspend on this measured vendor bench, with explicit retry backoff and
   an RTC recovery alarm. This is not a production default and does not close a
   hardware gate or change the board profile.
 - The RTC guard refuses to overwrite an existing alarm, verifies the new
-  alarm before suspend, cleans only its own alarm, and attributes resume using
-  dynamically resolved IRQ labels. An RTC or unattributed wake inhibits another
-  suspend until new motion is observed, avoiding a resume loop.
+  alarm before suspend, compares its owned expiry before clearing, and
+  attributes resume using dynamically resolved IRQ labels. The motion fallback
+  is 3600 seconds. An RTC or unattributed wake inhibits another suspend until
+  new motion is observed, avoiding a resume loop and keeping the display dark
+  until real activity returns. A final activity recheck and kernel
+  `wakeup_count` handshake address late activity where supported; any remaining
+  userspace race is documented rather than hidden.
 - A root-created runtime maintenance file keeps the application and SSH awake
-  without changing OS power policy. Removing it restores normal motion policy.
+  without changing OS power policy or masking sensor acquisition failures.
+  Removing it restores normal motion policy.
 - Physical installation, Weston disablement, further suspend tests and display
   verification remain separately coordinated owner steps. This amendment does
   not authorize packages, boot changes, network/account changes, new

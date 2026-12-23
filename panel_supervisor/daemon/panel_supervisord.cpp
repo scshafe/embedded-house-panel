@@ -2,6 +2,8 @@
 #include "panel_supervisor/daemon_startup_safety.hpp"
 #include "panel_supervisor/daemon_stop_controller.hpp"
 #include "panel_supervisor/error_code.hpp"
+#include "panel_supervisor/activity_gate_suspend.hpp"
+#include "panel_supervisor/activity_presence_source.hpp"
 #include "panel_supervisor/evdev_presence_source.hpp"
 #include "panel_supervisor/file_held_presence_source.hpp"
 #include "panel_supervisor/offline_solar_calculator.hpp"
@@ -251,31 +253,9 @@ int run_daemon(bhp::StructuredLogger &logger)
 		}
 		suspend = std::make_unique<SysfsSuspend>(std::move(suspend_result).value());
 	}
-	// Every enabled suspend verifies kernel-visible microphone capture closure immediately
-	// before the suspend-state write. Only an exact, non-root broker UID can be terminated.
-	std::unique_ptr<ProcfsCaptureClosureProbe> capture_probe;
-	std::unique_ptr<UidScopedMediaTerminator> media_terminator;
-	std::unique_ptr<CaptureClosureGatedSuspend> capture_gate;
-	if (config.suspend_mode() != SuspendMode::Disabled) {
-		const auto bounds_result = validate_capture_closure_bounds(CaptureClosureBounds{});
-		if (!bounds_result) {
-			return fail_after_backlight_construction(
-				logger, backlight, "capture_closure_configuration_invalid",
-				"panel-supervisord-startup", bounds_result.error());
-		}
-		capture_probe = std::make_unique<ProcfsCaptureClosureProbe>();
-		if (config.media_broker_uid()) {
-			media_terminator =
-				std::make_unique<UidScopedMediaTerminator>(*config.media_broker_uid());
-		}
-		capture_gate = std::make_unique<CaptureClosureGatedSuspend>(
-			*suspend, *capture_probe, media_terminator.get(), bounds_result.value());
-	}
-	Suspend &verified_suspend =
-		capture_gate ? static_cast<Suspend &>(*capture_gate) : *suspend;
 	std::unique_ptr<RtcGuardedSuspend> rtc_guard;
 	if (config.rtc_guard()) {
-		auto guard_result = RtcGuardedSuspend::create(verified_suspend, *config.rtc_guard(), logger);
+		auto guard_result = RtcGuardedSuspend::create(*suspend, *config.rtc_guard(), logger);
 		if (!guard_result) {
 			return fail_after_backlight_construction(
 				logger, backlight, "rtc_guard_creation_failed", "panel-supervisord-startup",
@@ -283,7 +263,11 @@ int run_daemon(bhp::StructuredLogger &logger)
 		}
 		rtc_guard = std::move(guard_result).value();
 	}
-	Suspend &policy_suspend = rtc_guard ? static_cast<Suspend &>(*rtc_guard) : verified_suspend;
+	Suspend &motion_suspend = rtc_guard ? static_cast<Suspend &>(*rtc_guard) : *suspend;
+	std::unique_ptr<ActivityGateSuspend> activity_gate;
+	std::unique_ptr<ProcfsCaptureClosureProbe> capture_probe;
+	std::unique_ptr<UidScopedMediaTerminator> media_terminator;
+	std::unique_ptr<CaptureClosureGatedSuspend> capture_gate;
 
 	EvdevPresenceSource presence_source = std::move(presence_result).value();
 	OfflineSolarCalculator solar_calculator = std::move(solar_result).value();
@@ -323,8 +307,18 @@ int run_daemon(bhp::StructuredLogger &logger)
 	}
 	PresenceSource &policy_presence = touch_held_presence
 		? static_cast<PresenceSource &>(*touch_held_presence) : static_cast<PresenceSource &>(presence_source);
+	std::optional<ActivityPresenceSource> activity_presence;
+	if (config.activity_deadline()) {
+		activity_presence.emplace(policy_presence,
+			[&touch_runtime] { return touch_runtime ? touch_runtime->last_touch_activity() : std::nullopt; },
+			*config.activity_deadline(), config.maintenance_awake_path(),
+			[&logger](const bool active) {
+				logger.log(bhp::StructuredLogLevel::info, "maintenance_presence_hold_changed",
+				           "panel-supervisord-maintenance", {{"active", active ? "true" : "false"}});
+			});
+	}
 	std::optional<FileHeldPresenceSource> maintenance_presence;
-	if (!config.maintenance_awake_path().empty()) {
+	if (!activity_presence && !config.maintenance_awake_path().empty()) {
 		maintenance_presence.emplace(policy_presence, config.maintenance_awake_path(),
 			[&logger](const bool active) {
 				logger.log(bhp::StructuredLogLevel::info, "maintenance_presence_hold_changed",
@@ -332,13 +326,37 @@ int run_daemon(bhp::StructuredLogger &logger)
 				           {{"active", active ? "true" : "false"}});
 			});
 	}
-	PresenceSource &effective_presence = maintenance_presence
-		? static_cast<PresenceSource &>(*maintenance_presence) : policy_presence;
+	PresenceSource &effective_presence = activity_presence
+		? static_cast<PresenceSource &>(*activity_presence)
+		: maintenance_presence ? static_cast<PresenceSource &>(*maintenance_presence) : policy_presence;
+	if (activity_presence) {
+		activity_gate = std::make_unique<ActivityGateSuspend>(*activity_presence, motion_suspend, logger);
+	}
+	Suspend &activity_suspend = activity_gate ? static_cast<Suspend &>(*activity_gate) : motion_suspend;
+	// Capture closure completes before the final activity and RTC checks. Only an exact,
+	// non-root broker UID can be terminated.
+	if (config.suspend_mode() != SuspendMode::Disabled) {
+		const auto bounds_result = validate_capture_closure_bounds(CaptureClosureBounds{});
+		if (!bounds_result) {
+			return fail_after_backlight_construction(
+				logger, backlight, "capture_closure_configuration_invalid",
+				"panel-supervisord-startup", bounds_result.error());
+		}
+		capture_probe = std::make_unique<ProcfsCaptureClosureProbe>();
+		if (config.media_broker_uid()) {
+			media_terminator =
+				std::make_unique<UidScopedMediaTerminator>(*config.media_broker_uid());
+		}
+		capture_gate = std::make_unique<CaptureClosureGatedSuspend>(
+			activity_suspend, *capture_probe, media_terminator.get(), bounds_result.value());
+	}
+	Suspend &verified_suspend =
+		capture_gate ? static_cast<Suspend &>(*capture_gate) : activity_suspend;
 	UiModeNotifier &notifier = touch_runtime ? static_cast<UiModeNotifier &>(*touch_runtime)
 		: static_cast<UiModeNotifier &>(*ui_mode_notifier);
 	SystemClock clock;
 	RateLimitedStopAwareSuspend stop_aware_suspend(
-		policy_suspend, *stop_controller, config.suspend_retry_backoff());
+		verified_suspend, *stop_controller, config.suspend_retry_backoff());
 	// A refused suspend (open capture, busy kernel) keeps the board awake and is
 	// retried after the same backoff that spaces suspend writes.
 	const std::optional<std::chrono::milliseconds> suspend_refusal_retry =
@@ -360,6 +378,8 @@ int run_daemon(bhp::StructuredLogger &logger)
 		    {"capture_closure_gate", capture_gate ? "enabled" : "not_applicable"},
 		    {"rtc_guard", rtc_guard ? "enabled" : "not_applicable"},
 		    {"presence_event_queue", config.presence_event_queue() ? "enabled" : "disabled"},
+		    {"activity_deadline_seconds", config.activity_deadline()
+			? std::to_string(config.activity_deadline()->count()) : std::string("legacy_presence_grace")},
 		    {"presence_wake_required", config.presence_require_wake() ? "true" : "false"},
 		    {"maintenance_hold", config.maintenance_awake_path().empty() ? "disabled" : "available"},
 		    {"touch_presence_seconds", touch_held_presence

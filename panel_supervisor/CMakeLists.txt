@@ -82,6 +82,14 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 install(TARGETS panel_supervisord RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR})
 
+if(BHP_BUILD_RTC_MOTION_PROBE)
+  add_executable(rtc_motion_readiness_probe tools/rtc_motion_readiness_probe.cpp)
+  target_link_libraries(rtc_motion_readiness_probe PRIVATE panel_supervisor_linux_adapters)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(rtc_motion_readiness_probe PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+endif()
+
 add_executable(panel_supervisor_simulation
   simulation/panel_supervisor_simulation.cpp
 )
@@ -219,6 +227,13 @@ if(BHP_BUILD_TESTS)
     target_compile_options(rtc_guarded_suspend_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
   add_test(NAME rtc_guarded_suspend_test COMMAND rtc_guarded_suspend_test)
+
+  add_executable(activity_presence_source_test tests/activity_presence_source_test.cpp)
+  target_link_libraries(activity_presence_source_test PRIVATE panel_supervisor_linux_adapters)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(activity_presence_source_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME activity_presence_source_test COMMAND activity_presence_source_test)
 
   add_executable(file_held_presence_source_test tests/file_held_presence_source_test.cpp)
   target_link_libraries(file_held_presence_source_test PRIVATE panel_supervisor_linux_adapters)

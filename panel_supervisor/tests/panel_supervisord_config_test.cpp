@@ -313,6 +313,24 @@ bool touch_presence_is_optional_bounded_and_needs_the_touch_observer()
 	return true;
 }
 
+bool activity_deadline_requires_zero_grace_and_touch()
+{
+	auto fields = complete_configuration();
+	fields["BHP_PANEL_SUPERVISOR_ACTIVITY_DEADLINE_SECONDS"] = "300";
+	TEST_REQUIRE(!PanelSupervisordConfig::create(fields).has_value());
+	fields["BHP_PANEL_SUPERVISOR_PRESENCE_GRACE_SECONDS"] = "0";
+	TEST_REQUIRE(!PanelSupervisordConfig::create(fields).has_value());
+	const std::array<const char *, 13> touch{"/dev/input/event5", "Goodix Capacitive TouchScreen", "type_b",
+		"0", "799", "0", "479", "0", "10", "/run/house-panel/touch/observations.sock", "1500", "4000", "128"};
+	for (std::size_t i = 0; i < touch.size(); ++i) fields[kTouchRuntimeEnvironmentFields[i]] = touch[i];
+	auto enabled = PanelSupervisordConfig::create(fields);
+	TEST_REQUIRE(enabled.has_value());
+	TEST_REQUIRE(enabled.value().activity_deadline() == std::optional<std::chrono::seconds>(300));
+	fields["BHP_PANEL_SUPERVISOR_TOUCH_PRESENCE_SECONDS"] = "300";
+	TEST_REQUIRE(!PanelSupervisordConfig::create(fields).has_value());
+	return true;
+}
+
 bool motion_guard_configuration_is_explicit_and_complete()
 {
 	auto fields = complete_configuration();
@@ -330,7 +348,9 @@ bool motion_guard_configuration_is_explicit_and_complete()
 	fields["BHP_PANEL_SUPERVISOR_RTC_WAKEALARM_PATH"] = "/sys/class/rtc/rtc0/wakealarm";
 	fields["BHP_PANEL_SUPERVISOR_RTC_SINCE_EPOCH_PATH"] = "/sys/class/rtc/rtc0/since_epoch";
 	fields["BHP_PANEL_SUPERVISOR_RTC_PROC_PATH"] = "/proc/driver/rtc";
+	fields["BHP_PANEL_SUPERVISOR_RTC_DEVICE_WAKE_PATH"] = "/sys/class/rtc/rtc0/device/power/wakeup";
 	fields["BHP_PANEL_SUPERVISOR_WAKE_IRQ_PATH"] = "/sys/power/pm_wakeup_irq";
+	fields["BHP_PANEL_SUPERVISOR_WAKEUP_COUNT_PATH"] = "/sys/power/wakeup_count";
 	fields["BHP_PANEL_SUPERVISOR_INTERRUPTS_PATH"] = "/proc/interrupts";
 	fields["BHP_PANEL_SUPERVISOR_PIR_IRQ_LABEL"] = "verified-pir-irq";
 	fields["BHP_PANEL_SUPERVISOR_RTC_IRQ_LABEL"] = "rtc alarm";
@@ -361,7 +381,7 @@ using TestFunction = bool (*)();
 int main()
 {
 	using namespace house_panel::supervisor;
-	const std::array<std::pair<std::string_view, TestFunction>, 11> tests{{
+	const std::array<std::pair<std::string_view, TestFunction>, 12> tests{{
 		{"complete configuration", complete_configuration_populates_every_runtime_value},
 		{"missing configuration",
 		 missing_configuration_reports_all_required_fields_before_action},
@@ -375,6 +395,7 @@ int main()
 		{"mem_sleep variant", mem_suspend_requires_an_explicit_mem_sleep_variant},
 		{"media broker uid", media_broker_uid_is_optional_exact_and_distinct},
 		{"touch presence", touch_presence_is_optional_bounded_and_needs_the_touch_observer},
+		{"activity deadline configuration", activity_deadline_requires_zero_grace_and_touch},
 		{"motion guard configuration", motion_guard_configuration_is_explicit_and_complete},
 	}};
 	for (const auto &[name, test] : tests) {

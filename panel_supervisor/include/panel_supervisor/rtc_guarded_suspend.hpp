@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace house_panel::supervisor {
@@ -16,7 +17,9 @@ struct RtcGuardedSuspendConfig {
 	std::string rtc_wakealarm_path;
 	std::string rtc_since_epoch_path;
 	std::string rtc_proc_path;
+	std::string rtc_device_wake_path;
 	std::string wake_irq_path;
+	std::string wakeup_count_path;
 	std::string interrupts_path;
 	std::string pir_irq_label;
 	std::string rtc_irq_label;
@@ -34,6 +37,8 @@ public:
 	create(Suspend &inner, RtcGuardedSuspendConfig config, bhp::StructuredLogger &logger,
 	       RtcGuardedSuspendPorts ports = {});
 
+	/** Performs IRQ, RTC wake, alarm, epoch and optional wakeup_count reads only. */
+	[[nodiscard]] Result<void> check_readiness();
 	[[nodiscard]] Result<void> request_suspend() override;
 
 private:
@@ -48,6 +53,7 @@ private:
 	bhp::StructuredLogger &logger_;
 	RtcGuardedSuspendPorts ports_;
 	bool alarm_armed_ = false;
+	std::optional<std::uint64_t> owned_expiry_;
 	bool recovery_hold_ = false;
 	std::uint64_t recovery_pir_irq_count_ = 0;
 };
