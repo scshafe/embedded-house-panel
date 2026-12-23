@@ -32,13 +32,13 @@ sitting is the plan agreed on 2026-12-06 (comment on #104).
 ## 2. The bench tier (ADR 0014)
 
 The bench runs the project's services on the vendor image, started at boot.
-The real-motion bench is installed. Keep the maintenance hold on until the
-owner and operator coordinate the automatic idle/wake test.
+The real-motion bench is installed. Automatic deep suspend and PIR wake
+were verified, but display recovery needs another coordinated check.
 
 | # | Step | Unblocks | What to do | Prereq | Source |
 |---|---|---|---|---|---|
 | B1 | **Bench configuration — complete** | The bench install | Private configuration supplied and validated. No further input needed. | S1 | [bench guide](operations/frdm-bench.md), step 2 |
-| B2 | **Installed; automatic idle/wake pending** | Daily use | Owner confirmed touchscreen navigation between apps via Home. Coordinate a fresh input, a full five minutes of inactivity, then a walk-by to verify automatic suspend, PIR wake and recovery. | S1, B1 | [bench guide](operations/frdm-bench.md#maintenance-while-retaining-ssh) |
+| B2 | **Installed; recovery check pending** | Daily use | Touch navigation, automatic idle suspend and PIR wake confirmed. The supervisor restarted and the screen recovered late. After a separately approved update, check for a lit, committed presentation without a restart and verify touch still works. | S1, B1 | [bench guide](operations/frdm-bench.md#maintenance-while-retaining-ssh) |
 | B3 | **Decide where Tailscale lives on the bench** | Tailnet enrolment, so bug reports, live vocabulary and voice-lab | The official static `1.102.2` archive under `/opt/house-panel`, or no tailnet on the bench. ADR 0014 allows only the project's own files there. | none | [bench guide](operations/frdm-bench.md), step 3 |
 | B4 | **Enrol the board in the tailnet** | Bug reports reaching the inbox, live vocabulary, voice-lab | Mint a one-off auth key with `tag:house-panel` and run the enrolment commands. Only after S5. | S5, B3, S1 | [bring-up](operations/frdm-bringup.md), "Tailnet identity" |
 | B5 | **Tailnet grant for the inbox** | Bug reports reaching the PC | In the tailnet policy: `tag:house-panel` may reach the PC on TCP 8743, and nothing else on the PC. Not recorded as done. | none | [inbox setup](operations/bug-report-inbox-setup.md), section 7 |
@@ -101,5 +101,4 @@ whisper.cpp on the PC; the host grant moved to `.15`.
 S1 network restoration; S2 real GPIO edge evidence; S4 permanent candidate DTB,
 real motion/display checks, RTC-protected deep suspend with attributed PIR wake,
 and persistent boot verification. These are vendor-tier observations, not
-production defaults. The earlier hardware trials do not verify automatic
-idle and wake under the installed application (B2).
+production defaults. B2 tracks the separate installed-application trial.

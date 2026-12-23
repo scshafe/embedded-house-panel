@@ -72,16 +72,16 @@ inline constexpr int kSafeBacklightOffPercent = 0;
 		blank_error, std::move(context), blank_error.retryable());
 }
 
-// @canonical daemon_startup_clock_retry -- the only startup failure class the daemon retries.
+// @canonical daemon_startup_clock_retry -- readiness failures safe to retry while already blank.
 /**
- * Reports whether a failed initial supervisor cycle is a retryable clock-readiness wait.
+ * Only used for startup and after a successful suspend, never for ordinary polls.
  *
  * The top-level error must be the retryable CLOCK_READ_FAILED wrapper produced by
  * PanelSupervisor. Its cause chain must contain a retryable SystemClock readiness
  * failure. All other acquisition, output, logging, and policy failures remain fatal.
  */
 [[nodiscard]] inline bool
-is_retryable_startup_clock_readiness_failure(const SupervisorError &error) noexcept
+is_retryable_clock_readiness_failure(const SupervisorError &error) noexcept
 {
 	if (error.code() != ErrorCode::ClockReadFailed || !error.retryable()) {
 		return false;

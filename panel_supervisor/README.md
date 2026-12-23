@@ -250,16 +250,16 @@ variant) from `config/boards/<board>.env`; an unmeasured value becomes a
 `REPLACE_ME_UNMEASURED_<gate>` token that this parser rejects. Latitude and longitude are treated as sensitive
 deployment data and are never included in structured daemon logs.
 
-At initial startup only, `SystemClockUntrusted` and transient Linux clock
-synchronization-query failures are explicit retryable boundary conditions. The
-daemon leaves the already-blanked display off and retries `start()` at the
-configured, bounded poll interval (50 through 5,000 milliseconds). The wait is
-signal-interruptible. A permanent clock-query failure, any non-clock failure,
-and any failure after the initial cycle remain fatal; no guessed time reaches
-solar policy. Runtime and post-resume clock-readiness failures deliberately do
-not enter the startup retry loop: preserving the exact `poll` versus `resume`
-event is required for correct resuspend semantics. Until that stateful retry is
-implemented and hardware-tested, these failures take the fatal blank path.
+At startup and immediately after a successful suspend, `SystemClockUntrusted`
+and transient Linux clock synchronization-query failures are retryable. The
+daemon keeps the already-blanked display off and retries the same `start()` or
+`resume()` operation at the configured poll interval (50 through 5,000 ms).
+The wait is signal-interruptible. Resume retries retain the existing input
+queues and activity deadline; they do not repeat RTC setup or the power write.
+Once time is trusted, resume reacquires presence and solar state before output.
+The screen can remain dark while synchronization is unavailable. A permanent
+query failure, a failed wait or a clock failure on ordinary `poll()` still
+takes the fatal blank path. No guessed time reaches solar policy.
 
 ## UI socket contract and trust boundary
 
@@ -394,8 +394,8 @@ snapshot captured before the first veto is written back to the kernel; a veto
 or failed check cleans only the owned alarm and returns an error without a real
 suspend or resume. The existing backoff spaces requests. RTC/unattributed
 recovery additionally holds further requests until new motion and keeps the
-display dark. Verified live motion resets the activity deadline and restores
-presentation promptly, so recovery cannot leave the application stuck off.
+display dark. Verified live motion resets the activity deadline. Relighting
+requires a trusted clock and committed presentation.
 
 The backoff controls a new suspend request after a successful suspend write has
 returned and resume recomputation still finds the room absent.
@@ -416,7 +416,7 @@ simulation and the default test fixture run.
 This implemented resuspend backoff is one state guard, not the complete planned
 PIR debounce and attributed wake-rate policy described above.
 
-Except for the explicitly classified initial clock-readiness wait and the
+Except for the explicitly classified startup and resume clock waits and the
 explicit degraded presentation outcomes, the backward clock step and the
 retryable suspend refusal above, the daemon exits on every operational failure.
 Backlight writes, structured-log writes, and nonretryable suspend failures

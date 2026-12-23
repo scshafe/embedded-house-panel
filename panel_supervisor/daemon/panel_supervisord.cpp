@@ -1,4 +1,5 @@
 #include "panel_supervisor/capture_closure.hpp"
+#include "panel_supervisor/daemon_resume.hpp"
 #include "panel_supervisor/daemon_startup_safety.hpp"
 #include "panel_supervisor/daemon_stop_controller.hpp"
 #include "panel_supervisor/error_code.hpp"
@@ -135,37 +136,40 @@ Result<std::string> next_trace_id(std::uint64_t &sequence)
 					    "-" + std::to_string(sequence));
 }
 
-Result<PanelState> resume_after_suspend_returns(PanelSupervisor &supervisor,
-						SuspendMode suspend_mode,
-						Result<PanelState> cycle_result,
-						std::uint64_t &trace_sequence,
-						bhp::StructuredLogger &logger,
-						DaemonStopController &stop_controller)
+Result<void> resume_after_suspend_returns(PanelSupervisor &supervisor,
+					  const PanelSupervisordConfig &config,
+					  const Result<PanelState> &cycle_result,
+					  std::uint64_t &trace_sequence,
+					  bhp::StructuredLogger &logger,
+					  DaemonStopController &stop_controller)
 {
-	if (suspend_mode == SuspendMode::Disabled || !cycle_result) {
-		return cycle_result;
-	}
-	while (cycle_result.value().system_state == SystemState::Suspended) {
+	if (!cycle_result) return Result<void>::failure(cycle_result.error());
+	const auto suspend_mode = config.suspend_mode();
+	if (suspend_mode == SuspendMode::Disabled) return Result<void>::success();
+	while (supervisor.state().system_state == SystemState::Suspended) {
 		const auto trace_id_result = next_trace_id(trace_sequence);
 		if (!trace_id_result) {
-			return Result<PanelState>::failure(trace_id_result.error());
+			return Result<void>::failure(trace_id_result.error());
 		}
 		const std::string trace_id = trace_id_result.value();
 		logger.log(bhp::StructuredLogLevel::info,
 			   "suspend_write_returned_recomputing_resume", trace_id,
 			   {{"suspend_mode", std::string(to_string(suspend_mode))}});
-		cycle_result = supervisor.resume(trace_id);
-		if (!cycle_result) {
-			return cycle_result;
-		}
+		auto resumed = resume_when_clock_ready(supervisor, trace_id, [&](const SupervisorError &error) {
+			logger.log(bhp::StructuredLogLevel::warn, "daemon_resume_clock_not_ready_retrying",
+				   trace_id, {{"display_state", "off"}, {"stack_trace", error_chain(error)},
+					      {"retry_after_milliseconds", std::to_string(config.poll_interval().count())}});
+			return stop_controller.wait_for(config.poll_interval());
+		});
+		if (!resumed) return resumed;
 		if (stop_controller.stop_requested()) {
 			logger.log(bhp::StructuredLogLevel::info,
 				   "shutdown_prevented_resuspend_after_resume", trace_id,
 				   {{"suspend_mode", std::string(to_string(suspend_mode))}});
-			return cycle_result;
+			break;
 		}
 	}
-	return cycle_result;
+	return Result<void>::success();
 }
 
 int run_daemon(bhp::StructuredLogger &logger)
@@ -407,7 +411,7 @@ int run_daemon(bhp::StructuredLogger &logger)
 		const std::string trace_id = trace_id_result.value();
 		auto cycle_result = supervisor.start(trace_id);
 		if (!cycle_result &&
-		    is_retryable_startup_clock_readiness_failure(cycle_result.error())) {
+		    is_retryable_clock_readiness_failure(cycle_result.error())) {
 			logger.log(
 				bhp::StructuredLogLevel::warn,
 				"daemon_startup_clock_not_ready_retrying", trace_id,
@@ -426,13 +430,13 @@ int run_daemon(bhp::StructuredLogger &logger)
 			}
 			continue;
 		}
-		cycle_result = resume_after_suspend_returns(
-			supervisor, config.suspend_mode(), std::move(cycle_result), trace_sequence,
+		auto completed = resume_after_suspend_returns(
+			supervisor, config, cycle_result, trace_sequence,
 			logger, *stop_controller);
-		if (!cycle_result) {
+		if (!completed) {
 			return fail_after_backlight_construction(
 				logger, backlight, "daemon_cycle_failed", trace_id,
-				cycle_result.error());
+				completed.error());
 		}
 		startup_cycle_completed = true;
 	}
@@ -471,13 +475,12 @@ int run_daemon(bhp::StructuredLogger &logger)
 				"panel-supervisord-run", trace_id_result.error());
 		}
 		auto cycle_result = supervisor.poll(trace_id_result.value());
-		cycle_result = resume_after_suspend_returns(supervisor, config.suspend_mode(),
-						    std::move(cycle_result), trace_sequence,
-						    logger, *stop_controller);
-		if (!cycle_result) {
+		auto completed = resume_after_suspend_returns(supervisor, config, cycle_result,
+							     trace_sequence, logger, *stop_controller);
+		if (!completed) {
 			return fail_after_backlight_construction(
 				logger, backlight, "daemon_cycle_failed", trace_id_result.value(),
-				cycle_result.error());
+				completed.error());
 		}
 	}
 

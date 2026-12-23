@@ -4,8 +4,9 @@
 
 **Status (2026-12-23):** B1 validated privately; B2 installed in real-motion
 mode. The owner opened an app by touch, returned Home and opened another.
-Automatic idle suspend and motion wake under the installed app remain pending.
-Keep the maintenance hold active until the coordinated test.
+The installed app reached automatic deep suspend and woke on PIR. The supervisor
+restarted and the display recovered late. The resume clock retry needs a
+separately authorized installation and recovery check.
 
 [ADR 0014](../decisions/0014-run-a-bench-tier-on-the-vendor-image.md)
 accepts this tier. Nothing it records is gate evidence: every record says
@@ -62,7 +63,7 @@ With `presence_mode: motion`:
   clearing, preserves a different alarm, and treats fired/empty as safe.
   `rtc_fallback_seconds` defaults to 3600. RTC or unattributed wake inhibits
   further suspend until new motion is observed. The panel stays dark after RTC
-  recovery and real motion restores presentation promptly. Maintenance keeps
+  recovery until real activity and a trusted clock permit presentation. Maintenance keeps
   acquiring the real sensor and never hides failures.
 - `wakeup_count` closes the kernel-side wake-event race where supported. A
   platform without it still has a small userspace activity race; the adapter
@@ -238,16 +239,19 @@ Its transitions are logged without environment contents.
 
 For the automatic idle test, wait for the owner's explicit go-ahead. With the
 hold still active, check SSH recovery, RTC alarm clearance and app health.
-Record baseline IRQ and suspend counters. Start a passive input reader, then
-cue the owner to tap Home and step away. Record only event types and times.
-Require fresh real input and allow the supervisor to poll it before releasing
+Record baseline IRQ, suspend and restart counters. Observe PIR passively and
+watch for a new `touch_commit` from the running UI after listener readiness.
+The supervisor exclusively owns touch; do not open another touchscreen reader.
+Cue the owner to tap an app tile and step away. Record only event types and times.
+Require a fresh UI touch commit and subsequent healthy supervisor cycles before releasing
 only the runtime hold while activity is fresh. Otherwise leave the hold on.
 The hold itself counts as presence, so a lit panel alone cannot confirm input.
 
 Time the full 300 seconds from the last activity, restarting on new activity,
 not from removal of the hold. Let the supervisor suspend automatically. After
 sleep, cue a walk-by and verify PIR wake attribution, suspend counter changes,
-alarm cleanup, SSH recovery and committed presentation against journal timing.
+alarm cleanup, SSH recovery and a lit, committed presentation without a service
+restart. Distinguish kernel wake from display recovery and check touch again.
 Keep observations in ignored PC results. This test needs neither another
 installation proof nor a manual suspend.
 

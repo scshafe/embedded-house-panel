@@ -2,6 +2,7 @@
 
 #include "panel_supervisor/backlight.hpp"
 #include "panel_supervisor/clock.hpp"
+#include "panel_supervisor/daemon_resume.hpp"
 #include "panel_supervisor/daemon_startup_safety.hpp"
 #include "panel_supervisor/error_code.hpp"
 #include "panel_supervisor/panel_policy.hpp"
@@ -954,7 +955,7 @@ bool retryable_untrusted_startup_clock_can_be_retried_without_intermediate_outpu
 	const auto untrusted_result = fixture.supervisor.start("clock-untrusted");
 
 	TEST_REQUIRE(!untrusted_result.has_value());
-	TEST_REQUIRE(is_retryable_startup_clock_readiness_failure(untrusted_result.error()));
+	TEST_REQUIRE(is_retryable_clock_readiness_failure(untrusted_result.error()));
 	TEST_REQUIRE(fixture.clock.read_count == 1);
 	TEST_REQUIRE(fixture.presence_source.read_count == 0);
 	TEST_REQUIRE(fixture.solar_calculator.calculation_count == 0);
@@ -971,6 +972,67 @@ bool retryable_untrusted_startup_clock_can_be_retried_without_intermediate_outpu
 	return true;
 }
 
+bool resume_waits_dark_for_clock_then_reacquires_without_resuspending()
+{
+	SupervisorFixture fixture;
+	TEST_REQUIRE(fixture.supervisor.start("before-sleep").has_value());
+	TEST_REQUIRE(fixture.supervisor.state().system_state == SystemState::Suspended);
+	fixture.calls.clear();
+	fixture.clock.failure = SupervisorError(ErrorCode::SystemClockUntrusted, "untrusted", {}, true);
+	int waits = 0;
+	bool stayed_dark = true;
+	auto result = resume_when_clock_ready(fixture.supervisor, "wake", [&](const SupervisorError &) {
+		stayed_dark &= fixture.calls.empty() && fixture.backlight.applied_brightness == 0 &&
+			       fixture.presence_source.read_count == 1 && fixture.solar_calculator.calculation_count == 1;
+		if (++waits == 1) {
+			fixture.clock.failure = SupervisorError(
+				ErrorCode::SystemClockSynchronizationQueryFailed, "interrupted", {}, true);
+		} else {
+			fixture.clock.failure.reset();
+			fixture.clock.current_time += std::chrono::hours(1);
+			fixture.presence_source.detected = true;
+			fixture.solar_calculator.solar_state = SolarState::Night;
+		}
+		return Result<bool>::success(false);
+	});
+	TEST_REQUIRE(result && waits == 2 && stayed_dark);
+	TEST_REQUIRE(fixture.suspend.request_count == 1);
+	TEST_REQUIRE(fixture.supervisor.state().system_state == SystemState::Active);
+	TEST_REQUIRE(fixture.solar_calculator.observed_times.back() == fixture.clock.current_time);
+	TEST_REQUIRE(fixture.backlight.applied_brightness == test_fixture::kPresentNightBrightnessPercent);
+	const std::vector<std::string> expected{"backlight", "publish", "await_presentation", "backlight"};
+	TEST_REQUIRE(fixture.calls == expected);
+	return true;
+}
+
+bool resume_clock_wait_respects_shutdown_and_propagates_failures()
+{
+	SupervisorFixture fixture;
+	TEST_REQUIRE(fixture.supervisor.start("before-sleep").has_value());
+	fixture.calls.clear();
+	fixture.clock.failure = SupervisorError(ErrorCode::SystemClockUntrusted, "untrusted", {}, true);
+	int waits = 0;
+	auto stop = [&](const SupervisorError &) {
+		++waits;
+		return Result<bool>::success(true);
+	};
+	TEST_REQUIRE(resume_when_clock_ready(fixture.supervisor, "stop", stop));
+	TEST_REQUIRE(waits == 1 && fixture.clock.read_count == 2);
+	auto failed = resume_when_clock_ready(fixture.supervisor, "wait-error", [](const SupervisorError &) {
+		return Result<bool>::failure(SupervisorError(ErrorCode::DaemonStopWaitFailed, "wait failed"));
+	});
+	TEST_REQUIRE(!failed && failed.error().code() == ErrorCode::DaemonStopWaitFailed);
+	fixture.clock.failure = SupervisorError(ErrorCode::SystemClockSynchronizationQueryFailed, "permanent");
+	auto permanent = resume_when_clock_ready(fixture.supervisor, "permanent", stop);
+	TEST_REQUIRE(!permanent && permanent.error().code() == ErrorCode::ClockReadFailed);
+	fixture.clock.failure.reset();
+	fixture.presence_source.failure = unavailable_error("presence");
+	auto sensor = resume_when_clock_ready(fixture.supervisor, "sensor", stop);
+	TEST_REQUIRE(!sensor && sensor.error().code() == ErrorCode::PresenceReadFailed);
+	TEST_REQUIRE(waits == 1 && fixture.calls.empty() && fixture.suspend.request_count == 1);
+	return true;
+}
+
 bool startup_clock_retry_classifier_rejects_nonretryable_and_nonclock_failures()
 {
 	const SupervisorError retryable_query = SupervisorError::wrap(
@@ -978,21 +1040,21 @@ bool startup_clock_retry_classifier_rejects_nonretryable_and_nonclock_failures()
 		SupervisorError(ErrorCode::SystemClockSynchronizationQueryFailed,
 				"Test interrupted synchronization query", {}, true),
 		{}, true);
-	TEST_REQUIRE(is_retryable_startup_clock_readiness_failure(retryable_query));
+	TEST_REQUIRE(is_retryable_clock_readiness_failure(retryable_query));
 
 	const SupervisorError nonretryable_readiness = SupervisorError::wrap(
 		ErrorCode::ClockReadFailed, "Test nonretryable clock query failure",
 		SupervisorError(ErrorCode::SystemClockSynchronizationQueryFailed,
 				"Test permanent synchronization query failure"),
 		{}, false);
-	TEST_REQUIRE(!is_retryable_startup_clock_readiness_failure(nonretryable_readiness));
+	TEST_REQUIRE(!is_retryable_clock_readiness_failure(nonretryable_readiness));
 
 	const SupervisorError retryable_presence = SupervisorError::wrap(
 		ErrorCode::PresenceReadFailed, "Test retryable presence failure",
 		SupervisorError(ErrorCode::AdapterUnavailable,
 				"Test transient presence adapter failure", {}, true),
 		{}, true);
-	TEST_REQUIRE(!is_retryable_startup_clock_readiness_failure(retryable_presence));
+	TEST_REQUIRE(!is_retryable_clock_readiness_failure(retryable_presence));
 	return true;
 }
 
@@ -1004,7 +1066,11 @@ using TestFunction = bool (*)();
 int main()
 {
 	using namespace house_panel::supervisor;
-	const std::array<std::pair<std::string_view, TestFunction>, 34> tests{{
+	const std::array<std::pair<std::string_view, TestFunction>, 36> tests{{
+		{"resume_waits_dark_for_clock_then_reacquires_without_resuspending",
+		 resume_waits_dark_for_clock_then_reacquires_without_resuspending},
+		{"resume_clock_wait_respects_shutdown_and_propagates_failures",
+		 resume_clock_wait_respects_shutdown_and_propagates_failures},
 		{"resume_reacquires_all_inputs_and_applies_fresh_night_state",
 		 resume_reacquires_all_inputs_and_applies_fresh_night_state},
 		{"resume_while_still_absent_requests_suspend_again",
