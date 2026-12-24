@@ -4,9 +4,9 @@
 
 **Status (2026-12-23):** B1 validated privately; B2 installed in real-motion
 mode. The owner opened an app by touch, returned Home and opened another.
-The installed app reached automatic deep suspend and woke on PIR. The supervisor
-restarted and the display recovered late. The resume clock retry needs a
-separately authorized installation and recovery check.
+The installed app reached automatic deep suspend and woke on PIR. Resume
+clock retries avoided a supervisor restart, but the display recovered late.
+The clock-readiness delay still needs diagnosis.
 
 [ADR 0014](../decisions/0014-run-a-bench-tier-on-the-vendor-image.md)
 accepts this tier. Nothing it records is gate evidence: every record says
@@ -260,6 +260,27 @@ service logs. `PANEL_SUPERVISOR.RTC_*` reports alarm protection/readback,
 `PANEL_SUPERVISOR.WAKE_*` reports wake attribution or recovery hold, and
 `PANEL_SUPERVISOR.EVDEV_*` reports real-input/event failures. Do not paste
 private configuration or raw environment files into a report.
+
+### Passive resume clock diagnosis
+
+For a separately coordinated normal cycle, start only while the panel is
+known awake with normal idle policy active. Pipe
+`scripts/deploy/frdm_bench/observe_resume_clock.py` to `python3 -IBu -`
+over the existing authorized SSH path without keepalives. Redirect output
+to a new private file under ignored `hardware_tests/results/` on the PC.
+No installation, hold, input listener or power command is needed. Let the
+panel idle, then walk past once after the display goes dark. Do not probe
+while asleep. The observer waits up to 30 minutes of awake time for one
+suspend, then samples recovery for up to two minutes.
+
+Compare kernel clock flags, synchronization notices, supervisor clock success,
+backlight and first committed lit frame relative to the kernel resume journal
+entry. The first sample can lag resume by a quarter second plus scheduling;
+subsequent samples are about a tenth of a second apart. Service activity or
+source selection does not prove synchronization. Missing fields are unknown.
+The RTC has whole-second resolution; elapsed-time differences are continuity
+diagnostics only, never an alternative trust source. A committed frame does
+not establish what was visible: ask the owner to confirm the correct display.
 
 ### What `install` checks
 

@@ -261,6 +261,12 @@ The screen can remain dark while synchronization is unavailable. A permanent
 query failure, a failed wait or a clock failure on ordinary `poll()` still
 takes the fatal blank path. No guessed time reaches solar policy.
 
+Clock failure diagnostics distinguish a failed query (errno) from the three
+kernel trust indicators (`time_error`, `sta_unsync`, `sta_clockerr`). The
+recomputation error forwards these fields with the `error_context_` prefix.
+Use the [passive trace](../docs/operations/frdm-bench.md#passive-resume-clock-diagnosis)
+to separate time waiting for kernel readiness from presentation latency.
+
 ## UI socket contract and trust boundary
 
 The supervisor creates and listens on the configured Unix stream path, applies

@@ -978,7 +978,8 @@ bool resume_waits_dark_for_clock_then_reacquires_without_resuspending()
 	TEST_REQUIRE(fixture.supervisor.start("before-sleep").has_value());
 	TEST_REQUIRE(fixture.supervisor.state().system_state == SystemState::Suspended);
 	fixture.calls.clear();
-	fixture.clock.failure = SupervisorError(ErrorCode::SystemClockUntrusted, "untrusted", {}, true);
+	fixture.clock.failure = SupervisorError(ErrorCode::SystemClockUntrusted, "untrusted",
+		{{"sta_unsync", "true"}, {"extra", "not-for-diagnostics"}}, true);
 	int waits = 0;
 	bool stayed_dark = true;
 	auto result = resume_when_clock_ready(fixture.supervisor, "wake", [&](const SupervisorError &) {
@@ -996,6 +997,8 @@ bool resume_waits_dark_for_clock_then_reacquires_without_resuspending()
 		return Result<bool>::success(false);
 	});
 	TEST_REQUIRE(result && waits == 2 && stayed_dark);
+	TEST_REQUIRE(fixture.log_output.str().find("error_context_sta_unsync") != std::string::npos);
+	TEST_REQUIRE(fixture.log_output.str().find("not-for-diagnostics") == std::string::npos);
 	TEST_REQUIRE(fixture.suspend.request_count == 1);
 	TEST_REQUIRE(fixture.supervisor.state().system_state == SystemState::Active);
 	TEST_REQUIRE(fixture.solar_calculator.observed_times.back() == fixture.clock.current_time);

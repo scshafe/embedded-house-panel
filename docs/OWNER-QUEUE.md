@@ -32,13 +32,13 @@ sitting is the plan agreed on 2026-12-06 (comment on #104).
 ## 2. The bench tier (ADR 0014)
 
 The bench runs the project's services on the vendor image, started at boot.
-The real-motion bench is installed. Automatic deep suspend and PIR wake
-were verified, but display recovery needs another coordinated check.
+The real-motion bench is installed. Automatic deep suspend, PIR wake and
+recovery without a restart were verified. Display recovery is still slow.
 
 | # | Step | Unblocks | What to do | Prereq | Source |
 |---|---|---|---|---|---|
 | B1 | **Bench configuration — complete** | The bench install | Private configuration supplied and validated. No further input needed. | S1 | [bench guide](operations/frdm-bench.md), step 2 |
-| B2 | **Installed; recovery check pending** | Daily use | Touch navigation, automatic idle suspend and PIR wake confirmed. The supervisor restarted and the screen recovered late. After a separately approved update, check for a lit, committed presentation without a restart and verify touch still works. | S1, B1 | [bench guide](operations/frdm-bench.md#maintenance-while-retaining-ssh) |
+| B2 | **Installed; wake latency pending** | Daily use | Coordinate one passive clock trace on the installed build. Let the panel idle normally, then walk past once on cue. Target: a correct lit frame in under two seconds from resume. | S1, B1 | [bench guide](operations/frdm-bench.md#passive-resume-clock-diagnosis) |
 | B3 | **Decide where Tailscale lives on the bench** | Tailnet enrolment, so bug reports, live vocabulary and voice-lab | The official static `1.102.2` archive under `/opt/house-panel`, or no tailnet on the bench. ADR 0014 allows only the project's own files there. | none | [bench guide](operations/frdm-bench.md), step 3 |
 | B4 | **Enrol the board in the tailnet** | Bug reports reaching the inbox, live vocabulary, voice-lab | Mint a one-off auth key with `tag:house-panel` and run the enrolment commands. Only after S5. | S5, B3, S1 | [bring-up](operations/frdm-bringup.md), "Tailnet identity" |
 | B5 | **Tailnet grant for the inbox** | Bug reports reaching the PC | In the tailnet policy: `tag:house-panel` may reach the PC on TCP 8743, and nothing else on the PC. Not recorded as done. | none | [inbox setup](operations/bug-report-inbox-setup.md), section 7 |

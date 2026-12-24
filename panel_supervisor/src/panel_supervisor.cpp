@@ -266,12 +266,19 @@ Result<PanelState> PanelSupervisor::recompute(const SupervisorEvent event,
 	const auto clock_started_at = std::chrono::steady_clock::now();
 	auto observed_at_result = invoke_adapter([this]() { return clock_.now(); }, "clock", "now");
 	if (!observed_at_result) {
+		auto context = port_error_context(event_name.c_str(), "clock.now");
+		const auto &cause = observed_at_result.error();
+		context.emplace("clock_cause", std::string(to_string(cause.code())));
+		// fail_cycle reports the wrapper, not its cause. Forward only readiness
+		// evidence, never clock readings or arbitrary adapter context.
+		for (const auto *key : {"time_error", "sta_unsync", "sta_clockerr", "errno"}) {
+			const auto it = cause.context().find(key);
+			if (it != cause.context().end()) context.emplace(key, it->second);
+		}
 		const auto error = SupervisorError::wrap(
 			ErrorCode::ClockReadFailed,
 			"Failed to read the supervisor clock during panel state recomputation",
-			observed_at_result.error(),
-			port_error_context(event_name.c_str(), "clock.now"),
-			observed_at_result.error().retryable());
+			cause, std::move(context), cause.retryable());
 		const auto log_result =
 			log_external_call(trace_id, "clock", "now",
 					  elapsed_milliseconds(clock_started_at), false, &error);
