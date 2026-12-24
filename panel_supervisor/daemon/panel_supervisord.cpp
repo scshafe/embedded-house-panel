@@ -1,13 +1,18 @@
 #include "panel_supervisor/capture_closure.hpp"
+#include "panel_supervisor/daemon_resume.hpp"
 #include "panel_supervisor/daemon_startup_safety.hpp"
 #include "panel_supervisor/daemon_stop_controller.hpp"
 #include "panel_supervisor/error_code.hpp"
+#include "panel_supervisor/activity_gate_suspend.hpp"
+#include "panel_supervisor/activity_presence_source.hpp"
 #include "panel_supervisor/evdev_presence_source.hpp"
+#include "panel_supervisor/file_held_presence_source.hpp"
 #include "panel_supervisor/offline_solar_calculator.hpp"
 #include "panel_supervisor/panel_policy.hpp"
 #include "panel_supervisor/panel_supervisor.hpp"
 #include "panel_supervisor/panel_supervisord_config.hpp"
 #include "panel_supervisor/rate_limited_stop_aware_suspend.hpp"
+#include "panel_supervisor/rtc_guarded_suspend.hpp"
 #include "panel_supervisor/suspend.hpp"
 #include "panel_supervisor/sysfs_backlight.hpp"
 #include "panel_supervisor/sysfs_suspend.hpp"
@@ -131,37 +136,40 @@ Result<std::string> next_trace_id(std::uint64_t &sequence)
 					    "-" + std::to_string(sequence));
 }
 
-Result<PanelState> resume_after_suspend_returns(PanelSupervisor &supervisor,
-						SuspendMode suspend_mode,
-						Result<PanelState> cycle_result,
-						std::uint64_t &trace_sequence,
-						bhp::StructuredLogger &logger,
-						DaemonStopController &stop_controller)
+Result<void> resume_after_suspend_returns(PanelSupervisor &supervisor,
+					  const PanelSupervisordConfig &config,
+					  const Result<PanelState> &cycle_result,
+					  std::uint64_t &trace_sequence,
+					  bhp::StructuredLogger &logger,
+					  DaemonStopController &stop_controller)
 {
-	if (suspend_mode == SuspendMode::Disabled || !cycle_result) {
-		return cycle_result;
-	}
-	while (cycle_result.value().system_state == SystemState::Suspended) {
+	if (!cycle_result) return Result<void>::failure(cycle_result.error());
+	const auto suspend_mode = config.suspend_mode();
+	if (suspend_mode == SuspendMode::Disabled) return Result<void>::success();
+	while (supervisor.state().system_state == SystemState::Suspended) {
 		const auto trace_id_result = next_trace_id(trace_sequence);
 		if (!trace_id_result) {
-			return Result<PanelState>::failure(trace_id_result.error());
+			return Result<void>::failure(trace_id_result.error());
 		}
 		const std::string trace_id = trace_id_result.value();
 		logger.log(bhp::StructuredLogLevel::info,
 			   "suspend_write_returned_recomputing_resume", trace_id,
 			   {{"suspend_mode", std::string(to_string(suspend_mode))}});
-		cycle_result = supervisor.resume(trace_id);
-		if (!cycle_result) {
-			return cycle_result;
-		}
+		auto resumed = resume_when_clock_ready(supervisor, trace_id, [&](const SupervisorError &error) {
+			logger.log(bhp::StructuredLogLevel::warn, "daemon_resume_clock_not_ready_retrying",
+				   trace_id, {{"display_state", "off"}, {"stack_trace", error_chain(error)},
+					      {"retry_after_milliseconds", std::to_string(config.poll_interval().count())}});
+			return stop_controller.wait_for(config.poll_interval());
+		});
+		if (!resumed) return resumed;
 		if (stop_controller.stop_requested()) {
 			logger.log(bhp::StructuredLogLevel::info,
 				   "shutdown_prevented_resuspend_after_resume", trace_id,
 				   {{"suspend_mode", std::string(to_string(suspend_mode))}});
-			return cycle_result;
+			break;
 		}
 	}
-	return cycle_result;
+	return Result<void>::success();
 }
 
 int run_daemon(bhp::StructuredLogger &logger)
@@ -203,9 +211,12 @@ int run_daemon(bhp::StructuredLogger &logger)
 		   {{"brightness_percent", "0"}, {"display_state", "off"}});
 
 	auto presence_result = config.presence_input_name().empty()
-				       ? EvdevPresenceSource::create(config.presence_input_path())
+				       ? EvdevPresenceSource::create(config.presence_input_path(),
+				                                    config.presence_require_wake(),
+				                                    config.presence_event_queue())
 				       : EvdevPresenceSource::create_from_exact_device_name(
-						 config.presence_input_name());
+						 config.presence_input_name(), config.presence_require_wake(),
+						 config.presence_event_queue());
 	if (!presence_result) {
 		return fail_after_backlight_construction(
 			logger, backlight, "presence_adapter_creation_failed",
@@ -246,28 +257,21 @@ int run_daemon(bhp::StructuredLogger &logger)
 		}
 		suspend = std::make_unique<SysfsSuspend>(std::move(suspend_result).value());
 	}
-	// Every enabled suspend verifies kernel-visible microphone capture closure immediately
-	// before the suspend-state write. Only an exact, non-root broker UID can be terminated.
+	std::unique_ptr<RtcGuardedSuspend> rtc_guard;
+	if (config.rtc_guard()) {
+		auto guard_result = RtcGuardedSuspend::create(*suspend, *config.rtc_guard(), logger);
+		if (!guard_result) {
+			return fail_after_backlight_construction(
+				logger, backlight, "rtc_guard_creation_failed", "panel-supervisord-startup",
+				guard_result.error());
+		}
+		rtc_guard = std::move(guard_result).value();
+	}
+	Suspend &motion_suspend = rtc_guard ? static_cast<Suspend &>(*rtc_guard) : *suspend;
+	std::unique_ptr<ActivityGateSuspend> activity_gate;
 	std::unique_ptr<ProcfsCaptureClosureProbe> capture_probe;
 	std::unique_ptr<UidScopedMediaTerminator> media_terminator;
 	std::unique_ptr<CaptureClosureGatedSuspend> capture_gate;
-	if (config.suspend_mode() != SuspendMode::Disabled) {
-		const auto bounds_result = validate_capture_closure_bounds(CaptureClosureBounds{});
-		if (!bounds_result) {
-			return fail_after_backlight_construction(
-				logger, backlight, "capture_closure_configuration_invalid",
-				"panel-supervisord-startup", bounds_result.error());
-		}
-		capture_probe = std::make_unique<ProcfsCaptureClosureProbe>();
-		if (config.media_broker_uid()) {
-			media_terminator =
-				std::make_unique<UidScopedMediaTerminator>(*config.media_broker_uid());
-		}
-		capture_gate = std::make_unique<CaptureClosureGatedSuspend>(
-			*suspend, *capture_probe, media_terminator.get(), bounds_result.value());
-	}
-	Suspend &verified_suspend =
-		capture_gate ? static_cast<Suspend &>(*capture_gate) : *suspend;
 
 	EvdevPresenceSource presence_source = std::move(presence_result).value();
 	OfflineSolarCalculator solar_calculator = std::move(solar_result).value();
@@ -296,7 +300,7 @@ int run_daemon(bhp::StructuredLogger &logger)
 			{{"error_code", std::string(to_string(touch_result.error().code()))},
 			 {"error_message", touch_result.error().message()}, {"degraded", "true"}});
 	}
-	// The bench tier (ADR 0014) has no PIR: a touch keeps presence for the configured hold.
+	// The bench uses a touch hold in simulated mode and the inactivity timeout in motion mode.
 	std::optional<TouchHeldPresenceSource> touch_held_presence;
 	if (config.touch_presence_hold() && touch_runtime) {
 		touch_held_presence.emplace(presence_source,
@@ -305,8 +309,59 @@ int run_daemon(bhp::StructuredLogger &logger)
 		logger.log(bhp::StructuredLogLevel::warn, "touch_presence_disabled", "panel-supervisord-startup",
 			{{"reason", "touch_observer_unavailable"}, {"degraded", "true"}});
 	}
-	PresenceSource &effective_presence = touch_held_presence
+	PresenceSource &policy_presence = touch_held_presence
 		? static_cast<PresenceSource &>(*touch_held_presence) : static_cast<PresenceSource &>(presence_source);
+	std::optional<ActivityPresenceSource> activity_presence;
+	if (config.activity_deadline()) {
+		activity_presence.emplace(policy_presence,
+			[&touch_runtime] { return touch_runtime ? touch_runtime->last_touch_activity() : std::nullopt; },
+			*config.activity_deadline(), config.maintenance_awake_path(),
+			[&logger](const bool active) {
+				logger.log(bhp::StructuredLogLevel::info, "maintenance_presence_hold_changed",
+				           "panel-supervisord-maintenance", {{"active", active ? "true" : "false"}});
+			},
+			[] { return std::chrono::steady_clock::now(); },
+			[&touch_runtime] {
+				return touch_runtime ? touch_runtime->poll_observations() : Result<void>::success();
+			});
+	}
+	std::optional<FileHeldPresenceSource> maintenance_presence;
+	if (!activity_presence && !config.maintenance_awake_path().empty()) {
+		maintenance_presence.emplace(policy_presence, config.maintenance_awake_path(),
+			[&logger](const bool active) {
+				logger.log(bhp::StructuredLogLevel::info, "maintenance_presence_hold_changed",
+				           "panel-supervisord-maintenance",
+				           {{"active", active ? "true" : "false"}});
+			});
+	}
+	PresenceSource &effective_presence = activity_presence
+		? static_cast<PresenceSource &>(*activity_presence)
+		: maintenance_presence ? static_cast<PresenceSource &>(*maintenance_presence) : policy_presence;
+	if (activity_presence) {
+		if (rtc_guard) rtc_guard->set_final_activity(&*activity_presence);
+		activity_gate = std::make_unique<ActivityGateSuspend>(*activity_presence, motion_suspend, logger,
+		                                                      rtc_guard.get());
+	}
+	Suspend &activity_suspend = activity_gate ? static_cast<Suspend &>(*activity_gate) : motion_suspend;
+	// Capture closure completes before the final activity and RTC checks. Only an exact,
+	// non-root broker UID can be terminated.
+	if (config.suspend_mode() != SuspendMode::Disabled) {
+		const auto bounds_result = validate_capture_closure_bounds(CaptureClosureBounds{});
+		if (!bounds_result) {
+			return fail_after_backlight_construction(
+				logger, backlight, "capture_closure_configuration_invalid",
+				"panel-supervisord-startup", bounds_result.error());
+		}
+		capture_probe = std::make_unique<ProcfsCaptureClosureProbe>();
+		if (config.media_broker_uid()) {
+			media_terminator =
+				std::make_unique<UidScopedMediaTerminator>(*config.media_broker_uid());
+		}
+		capture_gate = std::make_unique<CaptureClosureGatedSuspend>(
+			activity_suspend, *capture_probe, media_terminator.get(), bounds_result.value());
+	}
+	Suspend &verified_suspend =
+		capture_gate ? static_cast<Suspend &>(*capture_gate) : activity_suspend;
 	UiModeNotifier &notifier = touch_runtime ? static_cast<UiModeNotifier &>(*touch_runtime)
 		: static_cast<UiModeNotifier &>(*ui_mode_notifier);
 	SystemClock clock;
@@ -331,6 +386,12 @@ int run_daemon(bhp::StructuredLogger &logger)
 						? config.mem_sleep_state()
 						: std::string("not_applicable")},
 		    {"capture_closure_gate", capture_gate ? "enabled" : "not_applicable"},
+		    {"rtc_guard", rtc_guard ? "enabled" : "not_applicable"},
+		    {"presence_event_queue", config.presence_event_queue() ? "enabled" : "disabled"},
+		    {"activity_deadline_seconds", config.activity_deadline()
+			? std::to_string(config.activity_deadline()->count()) : std::string("legacy_presence_grace")},
+		    {"presence_wake_required", config.presence_require_wake() ? "true" : "false"},
+		    {"maintenance_hold", config.maintenance_awake_path().empty() ? "disabled" : "available"},
 		    {"touch_presence_seconds", touch_held_presence
 			? std::to_string(config.touch_presence_hold()->count()) : std::string("disabled")},
 		    {"media_termination_path",
@@ -350,7 +411,7 @@ int run_daemon(bhp::StructuredLogger &logger)
 		const std::string trace_id = trace_id_result.value();
 		auto cycle_result = supervisor.start(trace_id);
 		if (!cycle_result &&
-		    is_retryable_startup_clock_readiness_failure(cycle_result.error())) {
+		    is_retryable_clock_readiness_failure(cycle_result.error())) {
 			logger.log(
 				bhp::StructuredLogLevel::warn,
 				"daemon_startup_clock_not_ready_retrying", trace_id,
@@ -369,13 +430,13 @@ int run_daemon(bhp::StructuredLogger &logger)
 			}
 			continue;
 		}
-		cycle_result = resume_after_suspend_returns(
-			supervisor, config.suspend_mode(), std::move(cycle_result), trace_sequence,
+		auto completed = resume_after_suspend_returns(
+			supervisor, config, cycle_result, trace_sequence,
 			logger, *stop_controller);
-		if (!cycle_result) {
+		if (!completed) {
 			return fail_after_backlight_construction(
 				logger, backlight, "daemon_cycle_failed", trace_id,
-				cycle_result.error());
+				completed.error());
 		}
 		startup_cycle_completed = true;
 	}
@@ -414,13 +475,12 @@ int run_daemon(bhp::StructuredLogger &logger)
 				"panel-supervisord-run", trace_id_result.error());
 		}
 		auto cycle_result = supervisor.poll(trace_id_result.value());
-		cycle_result = resume_after_suspend_returns(supervisor, config.suspend_mode(),
-						    std::move(cycle_result), trace_sequence,
-						    logger, *stop_controller);
-		if (!cycle_result) {
+		auto completed = resume_after_suspend_returns(supervisor, config, cycle_result,
+							     trace_sequence, logger, *stop_controller);
+		if (!completed) {
 			return fail_after_backlight_construction(
 				logger, backlight, "daemon_cycle_failed", trace_id_result.value(),
-				cycle_result.error());
+				completed.error());
 		}
 	}
 

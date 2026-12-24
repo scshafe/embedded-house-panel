@@ -2,7 +2,12 @@
 
 # The Bench Tier: the Panel on the Vendor Image, Every Day
 
-**Status (2026-11-10):** built. Not installed on the board yet.
+**Status (2026-12-23):** B1 validated privately; B2 installed in real-motion
+mode. The owner opened an app by touch, returned Home and opened another.
+The installed app reached automatic deep suspend and woke on PIR. Resume
+clock retries avoided a supervisor restart, but the display recovered late.
+The clock-readiness delay still needs diagnosis.
+
 [ADR 0014](../decisions/0014-run-a-bench-tier-on-the-vendor-image.md)
 accepts this tier. Nothing it records is gate evidence: every record says
 `bench_not_gate_evidence`, and it runs the vendor's 6.18 kernel.
@@ -15,13 +20,14 @@ systemd starts them at boot, with weston off. The owner gets:
 - day and night from the configured location;
 - the vocabulary cards;
 - the Report button;
-- music, once the Spotify sign-in is done.
+- music, once the Spotify sign-in is done;
+- optional real-PIR presence, inactivity deep suspend and motion wake.
 
 | Service | Runs as | Needs |
 |---|---|---|
 | `bhp-bench-prepare` (once per start) | root | `/etc/house-panel/bench.json` |
-| `bhp-bench-pir`: the simulated PIR device | root | |
-| `bhp-bench-presence`: the awake hours | root | |
+| `bhp-bench-pir`: the simulated PIR device, simulated mode only | root | |
+| `bhp-bench-presence`: the awake hours, simulated mode only | root | |
 | `bhp-bench-supervisor` | root (owns the backlight) | |
 | `bhp-bench-broker`: the microphone array | 1103 | |
 | `bhp-bench-reporter`: bug reports | 1106 | `reporter.json`, then the tailnet |
@@ -32,25 +38,53 @@ systemd starts them at boot, with weston off. The owner gets:
 **Restarts.** Every service restarts on exit, waiting from 2 s up to 2 min.
 With a reporter, an exit becomes a restart report to the inbox.
 
-**Presence.** There is no PIR.
+**Presence.** Existing configurations default to `presence_mode: simulated`:
 - The panel counts as present during the awake hours (06:30 to 23:00 by
   default).
 - At any other time, a touch lights it for `touch_presence_seconds` (300 by
   default).
 - When nobody is present, the backlight goes off. Suspend stays disabled.
 
+With `presence_mode: motion`:
+- The supervisor resolves the real PIR by its exact configured input name,
+  requires wake capability, reads real switch state, and drains real motion
+  events. It never hard-codes an event number or substitutes the simulator.
+- `inactivity_seconds` (provisional default 300) is the **total** monotonic
+  deadline from the last motion or touch, including process startup. It does
+  not add a second grace interval: policy grace is zero. Touch timestamps are
+  retained after release and through presentation waits, and motion resets the
+  same deadline. `awake` and `touch_presence_seconds` are rejected in this mode.
+- After the deadline, capture closure completes and `wakeup_count` is captured
+  before the first activity veto. After RTC arming, another live check includes
+  maintenance and bounded queued touch/PIR evidence. Only the same snapshot is
+  written back before deep `mem`. Late activity vetoes with an error, cleans
+  only the owned alarm, and does not claim a real suspend or resume.
+- The RTC guard refuses a pre-existing alarm, compares its owned expiry before
+  clearing, preserves a different alarm, and treats fired/empty as safe.
+  `rtc_fallback_seconds` defaults to 3600. RTC or unattributed wake inhibits
+  further suspend until new motion is observed. The panel stays dark after RTC
+  recovery until real activity and a trusted clock permit presentation. Maintenance keeps
+  acquiring the real sensor and never hides failures.
+- `wakeup_count` closes the kernel-side wake-event race where supported. A
+  platform without it still has a small userspace activity race; the adapter
+  logs that limitation rather than blocking indefinitely or claiming a perfect
+  guarantee. Sensor, RTC, capture or power failures keep the OS awake.
+- Motion observations remain `bench_not_gate_evidence`, not production
+  defaults. The board profile is unchanged.
+
 **Day and night.** These come from the supervisor's solar calculation at the
 configured location, so the panel turns red after sunset.
 
-**Weather** (ADR 0015). The UI fetches the day's forecast itself, from
-Open-Meteo.
-- **Location:** by default the panel's approximate location from its public
-  address (`free.freeipapi.com`). It keeps its settings and last forecast in
+**Weather** (ADR 0015). The UI fetches the day's forecast from Open-Meteo and
+may determine an approximate location from its public address, as the owner
+already accepted. B1 latitude/longitude values are never supplied to weather
+or any other external service.
+- **State:** settings and the last forecast stay in
   `/opt/house-panel/state/weather`.
-- **The menu:** a tap on the forecast on the day bar opens it, to change the
-  units, show sunrise and sunset instead, or choose a place.
-- **Day and night** still follow `bench.json`'s location, not the weather
-  place.
+- **The menu:** a tap on the forecast on the day bar opens the existing units,
+  sunrise/sunset and place interface.
+- **Day and night** still follow `bench.json`'s location locally, not the
+  weather place.
 
 ## What it writes on the board
 
@@ -99,7 +133,11 @@ itself.
 - **`timezone`:** an IANA name.
 - **`rotation`:** `"180"`, as mounted.
 - **`awake`:** optional, the hours the panel counts as present.
-- **`touch_presence_seconds`:** optional, 1 to 3600.
+- **`touch_presence_seconds`:** optional, 1 to 3600, simulated mode only.
+- **`presence_mode`:** optional, `simulated` (default) or `motion`.
+- **`inactivity_seconds`:** motion only, 30 to 3600; provisional default 300.
+- **`rtc_fallback_seconds`:** motion only, 30 to 3600; default 3600.
+- **`suspend_retry_backoff_seconds`:** motion only, 10 to 300; default 60.
 
 Either give the agent the five values, or run this from the PC with yours:
 
@@ -109,6 +147,11 @@ ssh root@192.168.50.15 'install -d -m 755 /etc/house-panel && cat > /etc/house-p
  "awake": {"from": "06:30", "to": "23:00"}, "touch_presence_seconds": 300}
 EOF
 ```
+
+For motion mode, omit `awake` and `touch_presence_seconds` and add, for
+example, `"presence_mode": "motion", "inactivity_seconds": 300,
+"rtc_fallback_seconds": 3600, "suspend_retry_backoff_seconds": 60` to the same
+private file. These are provisional bench settings, not production defaults.
 
 The file names the house's location, so it never enters Git. Until it
 exists and is valid, `install` refuses with `BENCH.CONFIG_MISSING` or
@@ -139,6 +182,32 @@ study and voice-lab can be turned on.
   sign-in of issue #23.
 - **Live vocabulary:** `vocabulary-panel.env` (no credential; ADR 0010).
 
+### 5. Real-motion proof before the first install
+
+In a coordinated owner session, stage `bench_board.py` under `/tmp` and run:
+
+```sh
+python3 -I /tmp/bhp-bench-motion/bench_board.py verify-motion 30
+```
+
+Stay clear initially and wait for the `motion_listening` cue, then walk past
+the sensor and allow the assertion to release. The command resolves the real
+input dynamically and writes a bounded proof only under `/run/house-panel`.
+One ordered assertion followed by release, at least two IRQ edges, and an
+advancing RTC completes immediately instead of waiting for the full window.
+Each edge must finish with its own `SYN_REPORT`. A timeout cannot complete a
+frame. A release before an assertion or `SYN_DROPPED` fails the check. The listening
+window may be up to 24 hours with bounded memory; disconnects,
+partial events, missing edges, or an inactive RTC never pass. It does not grab
+the input, use
+the simulator, suspend, or change persistent configuration.
+
+`install` refuses motion mode without fresh proof for the current boot. The
+first `prepare` stores that vendor-tier proof under `/opt/house-panel/state`;
+later boots check current hardware health and the stored proof without asking
+for another walk. Reinstalling or switching releases requires fresh proof.
+A failed proof leaves Weston and the existing installation unchanged.
+
 ## Commands (from the PC)
 
 ```sh
@@ -158,6 +227,61 @@ sysroot (`scripts/build/frdm_vendor_sysroot.sh --execute`).
 Each board command keeps its record under
 `hardware_tests/results/frdm/bench-<UTC>/`.
 
+### Maintenance while retaining SSH
+
+As root on the board, create `/run/house-panel/maintenance-awake` with `touch`.
+The next supervisor poll treats this as present while still draining and
+checking the real sensor, so the application and SSH stay awake for maintenance
+and sensor failures remain visible. Remove the file to restore normal motion
+policy. This runtime file disappears
+on reboot and changes no OS power setting, systemd unit or persistent config.
+Its transitions are logged without environment contents.
+
+For the automatic idle test, wait for the owner's explicit go-ahead. With the
+hold still active, check SSH recovery, RTC alarm clearance and app health.
+Record baseline IRQ, suspend and restart counters. Observe PIR passively and
+watch for a new `touch_commit` from the running UI after listener readiness.
+The supervisor exclusively owns touch; do not open another touchscreen reader.
+Cue the owner to tap an app tile and step away. Record only event types and times.
+Require a fresh UI touch commit and subsequent healthy supervisor cycles before releasing
+only the runtime hold while activity is fresh. Otherwise leave the hold on.
+The hold itself counts as presence, so a lit panel alone cannot confirm input.
+
+Time the full 300 seconds from the last activity, restarting on new activity,
+not from removal of the hold. Let the supervisor suspend automatically. After
+sleep, cue a walk-by and verify PIR wake attribution, suspend counter changes,
+alarm cleanup, SSH recovery and a lit, committed presentation without a service
+restart. Distinguish kernel wake from display recovery and check touch again.
+Keep observations in ignored PC results. This test needs neither another
+installation proof nor a manual suspend.
+
+For diagnostics, inspect `systemctl status bhp-bench.target` and the bounded
+service logs. `PANEL_SUPERVISOR.RTC_*` reports alarm protection/readback,
+`PANEL_SUPERVISOR.WAKE_*` reports wake attribution or recovery hold, and
+`PANEL_SUPERVISOR.EVDEV_*` reports real-input/event failures. Do not paste
+private configuration or raw environment files into a report.
+
+### Passive resume clock diagnosis
+
+For a separately coordinated normal cycle, start only while the panel is
+known awake with normal idle policy active. Pipe
+`scripts/deploy/frdm_bench/observe_resume_clock.py` to `python3 -IBu -`
+over the existing authorized SSH path without keepalives. Redirect output
+to a new private file under ignored `hardware_tests/results/` on the PC.
+No installation, hold, input listener or power command is needed. Let the
+panel idle, then walk past once after the display goes dark. Do not probe
+while asleep. The observer waits up to 30 minutes of awake time for one
+suspend, then samples recovery for up to two minutes.
+
+Compare kernel clock flags, synchronization notices, supervisor clock success,
+backlight and first committed lit frame relative to the kernel resume journal
+entry. The first sample can lag resume by a quarter second plus scheduling;
+subsequent samples are about a tenth of a second apart. Service activity or
+source selection does not prove synchronization. Missing fields are unknown.
+The RTC has whole-second resolution; elapsed-time differences are continuity
+diagnostics only, never an alternative trust source. A committed frame does
+not establish what was visible: ask the owner to confirm the correct display.
+
 ### What `install` checks
 
 1. The tarball's SHA-256, computed on the PC.
@@ -165,6 +289,8 @@ Each board command keeps its record under
    the release.
 3. That the installer in the bundle is the one running.
 4. That each binary is aarch64 and its libraries resolve with `ldd`.
+5. In motion mode, exact-name input/wake/IRQ health, alarm-free RTC and a fresh
+   current-boot motion proof, all before Weston is touched.
 
 Only then does it swap `current`, keeping the release before it as
 `previous`.
@@ -177,7 +303,11 @@ Run `ssh root@192.168.50.15 systemctl restart bhp-bench.target`. That runs
 ## Undoing it
 
 - **`uninstall`** stops and removes the bench and gives weston back as it
-  was. `/etc/house-panel` stays.
-- **`--purge`** also removes the tokens and queues under `state/`.
+  was. `/etc/house-panel` stays. It does not parse B1, so malformed B1 cannot
+  block removal or weston restoration. Optional services retain their
+  `ConditionPathExists` guards. The stop-aware supervisor suppresses a new
+  suspend during shutdown, and the RTC decorator clears only an alarm it owns.
+- **`--purge`** also removes the tokens, queues and stored motion proof under
+  `state/`; the next motion install then requires a new proof.
 - **The factory backup** (`docs/operations/frdm-bringup.md`) restores the
   whole eMMC.

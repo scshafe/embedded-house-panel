@@ -26,6 +26,10 @@ public:
 	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point> last_contact_started() const noexcept {
 		return last_contact_started_;
 	}
+	/** Latest raw touch activity, retained after release and through presentation waits. */
+	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point> last_touch_activity() const noexcept {
+		return last_touch_activity_;
+	}
 private:
 	TouchObservationRuntime(UnixSocketUiModeNotifier &lifecycle,
 		std::unique_ptr<EvdevTouchSource> source,
@@ -43,6 +47,7 @@ private:
 	std::optional<TouchPresentationBinding> binding_;
 	std::optional<SupervisorError> pending_error_;
 	std::optional<std::chrono::steady_clock::time_point> last_contact_started_;
+	std::optional<std::chrono::steady_clock::time_point> last_touch_activity_;
 	bool eligible_{false}, contact_active_{false}, source_failed_{false};
 	std::string forwarding_id_;
 	std::uint64_t sequence_{0};

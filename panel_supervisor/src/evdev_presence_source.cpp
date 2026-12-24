@@ -23,6 +23,17 @@
 #endif
 
 namespace house_panel::supervisor {
+
+struct EvdevPresenceEventQueue {
+	int file_descriptor = -1;
+	std::string path;
+
+	~EvdevPresenceEventQueue()
+	{
+		if (file_descriptor >= 0) (void)::close(file_descriptor);
+	}
+};
+
 namespace {
 
 constexpr std::size_t kMaximumExactDeviceNameBytes = 255;
@@ -243,6 +254,121 @@ Result<std::vector<std::string>> list_event_candidate_paths()
 	return Result<std::vector<std::string>>::success(std::move(candidate_paths));
 }
 
+struct OpenedEventQueue {
+	int file_descriptor = -1;
+	std::string path;
+};
+
+std::string event_name_from_path(const std::string &path)
+{
+	const auto separator = path.rfind('/');
+	return separator == std::string::npos ? path : path.substr(separator + 1);
+}
+
+Result<std::string> read_small_text(const std::string &path, const char *operation)
+{
+	int flags = O_RDONLY;
+#ifdef O_CLOEXEC
+	flags |= O_CLOEXEC;
+#endif
+	const int descriptor = ::open(path.c_str(), flags);
+	if (descriptor < 0) {
+		return Result<std::string>::failure(evdev_error(
+			ErrorCode::EvdevWakeCapabilityMissing, "Failed to open an input wake observation",
+			path, operation, errno, errno == EINTR || errno == EAGAIN));
+	}
+	std::array<char, 65> buffer{};
+	const ssize_t count = ::read(descriptor, buffer.data(), buffer.size() - 1);
+	const int read_error = count < 0 ? errno : 0;
+	const int close_result = ::close(descriptor);
+	if (count < 0) {
+		return Result<std::string>::failure(evdev_error(
+			ErrorCode::EvdevWakeCapabilityMissing, "Failed to read an input wake observation",
+			path, operation, read_error, read_error == EINTR || read_error == EAGAIN));
+	}
+	if (close_result != 0) {
+		return Result<std::string>::failure(evdev_error(
+			ErrorCode::EvdevWakeCapabilityMissing, "Failed to close an input wake observation",
+			path, operation, errno, false));
+	}
+	std::string value(buffer.data(), static_cast<std::size_t>(count));
+	while (!value.empty() && (value.back() == '\n' || value.back() == '\r' || value.back() == ' ')) {
+		value.pop_back();
+	}
+	return Result<std::string>::success(std::move(value));
+}
+
+Result<void> verify_wake_at_event_name(const std::string &event_name)
+{
+	const std::string path = "/sys/class/input/" + event_name + "/device/device/power/wakeup";
+	auto enabled = read_small_text(path, "evdev_presence_source.verify_wake");
+	if (!enabled) return Result<void>::failure(enabled.error());
+	if (enabled.value() != "enabled") {
+		return Result<void>::failure(SupervisorError(
+			ErrorCode::EvdevWakeCapabilityMissing,
+			"Presence input does not have wake capability enabled",
+			{{"operation", "evdev_presence_source.verify_wake"}, {"path", path}}));
+	}
+	return Result<void>::success();
+}
+
+Result<OpenedEventQueue> open_exact_event_queue(const std::string &exact_device_name)
+{
+	const auto candidates_result = list_event_candidate_paths();
+	if (!candidates_result) return Result<OpenedEventQueue>::failure(candidates_result.error());
+	std::size_t exact_name_matches = 0;
+	std::size_t capable_matches = 0;
+	OpenedEventQueue selected;
+	for (const std::string &candidate_path : candidates_result.value()) {
+		auto open_result = open_input_device(candidate_path);
+		if (!open_result) return Result<OpenedEventQueue>::failure(open_result.error());
+		const int descriptor = open_result.value();
+		auto name_result = query_device_name(descriptor, candidate_path);
+		if (!name_result) {
+			(void)::close(descriptor);
+			return Result<OpenedEventQueue>::failure(name_result.error());
+		}
+		if (name_result.value() != exact_device_name) {
+			(void)::close(descriptor);
+			continue;
+		}
+		++exact_name_matches;
+		auto capability = query_front_proximity_capability(descriptor, candidate_path);
+		if (!capability) {
+			(void)::close(descriptor);
+			return Result<OpenedEventQueue>::failure(capability.error());
+		}
+		if (!capability.value()) {
+			(void)::close(descriptor);
+			continue;
+		}
+		++capable_matches;
+		if (capable_matches == 1) {
+			selected = OpenedEventQueue{descriptor, candidate_path};
+		} else {
+			(void)::close(descriptor);
+			(void)::close(selected.file_descriptor);
+			selected.file_descriptor = -1;
+		}
+	}
+	if (capable_matches == 1) return Result<OpenedEventQueue>::success(std::move(selected));
+	if (selected.file_descriptor >= 0) (void)::close(selected.file_descriptor);
+	if (capable_matches > 1) {
+		return Result<OpenedEventQueue>::failure(SupervisorError(
+			ErrorCode::EvdevDeviceAmbiguous, "Multiple capable presence inputs matched the exact name",
+			{{"operation", "evdev_presence_source.open_event_queue"},
+			 {"matching_device_count", std::to_string(capable_matches)}}));
+	}
+	if (exact_name_matches > 0) {
+		return Result<OpenedEventQueue>::failure(SupervisorError(
+			ErrorCode::EvdevCapabilityMissing, "The exact-name presence input lacks SW_FRONT_PROXIMITY",
+			{{"operation", "evdev_presence_source.open_event_queue"}}));
+	}
+	return Result<OpenedEventQueue>::failure(SupervisorError(
+		ErrorCode::EvdevDeviceNotFound, "No presence input matched the exact configured name",
+		{{"operation", "evdev_presence_source.open_event_queue"}}));
+}
+
 Result<bool> discover_and_read_presence(const std::string &exact_device_name)
 {
 	const auto candidates_result = list_event_candidate_paths();
@@ -316,7 +442,9 @@ Result<bool> discover_and_read_presence(const std::string &exact_device_name)
 
 } // namespace
 
-Result<EvdevPresenceSource> EvdevPresenceSource::create(std::string input_device_path)
+Result<EvdevPresenceSource> EvdevPresenceSource::create(std::string input_device_path,
+                                                        bool require_wake_enabled,
+                                                        bool queue_motion_events)
 {
 	if (!is_explicit_input_path(input_device_path)) {
 		return Result<EvdevPresenceSource>::failure(SupervisorError(
@@ -324,12 +452,14 @@ Result<EvdevPresenceSource> EvdevPresenceSource::create(std::string input_device
 			"Failed to create evdev presence source because input path is not explicit",
 			{{"input_device_path", "must_be_absolute_and_placeholder_free"}}));
 	}
-	return Result<EvdevPresenceSource>::success(
-		EvdevPresenceSource(std::move(input_device_path), {}));
+	return Result<EvdevPresenceSource>::success(EvdevPresenceSource(
+		std::move(input_device_path), {}, require_wake_enabled, queue_motion_events));
 }
 
 Result<EvdevPresenceSource>
-EvdevPresenceSource::create_from_exact_device_name(std::string exact_device_name)
+EvdevPresenceSource::create_from_exact_device_name(std::string exact_device_name,
+                                                   bool require_wake_enabled,
+                                                   bool queue_motion_events)
 {
 	if (!is_explicit_device_name(exact_device_name)) {
 		return Result<EvdevPresenceSource>::failure(SupervisorError(
@@ -338,24 +468,141 @@ EvdevPresenceSource::create_from_exact_device_name(std::string exact_device_name
 			{{"exact_device_name",
 			  "must_be_1_to_255_bytes_control_character_free_and_placeholder_free"}}));
 	}
-	return Result<EvdevPresenceSource>::success(
-		EvdevPresenceSource({}, std::move(exact_device_name)));
+	return Result<EvdevPresenceSource>::success(EvdevPresenceSource(
+		{}, std::move(exact_device_name), require_wake_enabled, queue_motion_events));
 }
 
 EvdevPresenceSource::EvdevPresenceSource(std::string input_device_path,
-					 std::string exact_device_name)
-	: input_device_path_(std::move(input_device_path)),
-	  exact_device_name_(std::move(exact_device_name))
+                                         std::string exact_device_name,
+                                         const bool require_wake_enabled,
+                                         const bool queue_motion_events)
+    : input_device_path_(std::move(input_device_path)),
+      exact_device_name_(std::move(exact_device_name)),
+      require_wake_enabled_(require_wake_enabled), queue_motion_events_(queue_motion_events)
 {
+	if (queue_motion_events_) event_queue_ = std::make_shared<EvdevPresenceEventQueue>();
+}
+
+Result<void> EvdevPresenceSource::ensure_event_queue()
+{
+#if defined(__linux__) && defined(SW_FRONT_PROXIMITY)
+	if (!queue_motion_events_) return Result<void>::success();
+	if (event_queue_->file_descriptor >= 0) return Result<void>::success();
+	if (exact_device_name_.empty()) {
+		auto opened = open_input_device(input_device_path_);
+		if (!opened) return Result<void>::failure(opened.error());
+		event_queue_->file_descriptor = opened.value();
+		event_queue_->path = input_device_path_;
+		return Result<void>::success();
+	}
+	auto opened = open_exact_event_queue(exact_device_name_);
+	if (!opened) return Result<void>::failure(opened.error());
+	event_queue_->file_descriptor = opened.value().file_descriptor;
+	event_queue_->path = opened.value().path;
+	return Result<void>::success();
+#else
+	return Result<void>::failure(SupervisorError(
+		ErrorCode::PlatformUnsupported, "Motion event queues require Linux evdev",
+		{{"operation", "evdev_presence_source.ensure_event_queue"}}));
+#endif
+}
+
+Result<void> EvdevPresenceSource::verify_wake_capability()
+{
+#if defined(__linux__) && defined(SW_FRONT_PROXIMITY)
+	if (!require_wake_enabled_) return Result<void>::success();
+	if (!exact_device_name_.empty() && (!event_queue_ || event_queue_->file_descriptor < 0)) {
+		const auto candidates = list_event_candidate_paths();
+		if (!candidates) return Result<void>::failure(candidates.error());
+		std::size_t matches = 0;
+		for (const auto &path : candidates.value()) {
+			const auto event_name = event_name_from_path(path);
+			auto name = read_small_text("/sys/class/input/" + event_name + "/device/name",
+			                            "evdev_presence_source.read_wake_identity");
+			if (!name) return Result<void>::failure(name.error());
+			if (name.value() != exact_device_name_) continue;
+			++matches;
+			auto wake = verify_wake_at_event_name(event_name);
+			if (!wake) return wake;
+		}
+		if (matches != 1) {
+			return Result<void>::failure(SupervisorError(
+				ErrorCode::EvdevDeviceAmbiguous,
+				"Wake verification requires exactly one exact-name presence input",
+				{{"operation", "evdev_presence_source.verify_wake"},
+				 {"matches", std::to_string(matches)}}));
+		}
+		return Result<void>::success();
+	}
+	const std::string &path = exact_device_name_.empty() ? input_device_path_ : event_queue_->path;
+	return verify_wake_at_event_name(event_name_from_path(path));
+#else
+	return Result<void>::failure(SupervisorError(
+		ErrorCode::PlatformUnsupported, "Wake verification requires Linux evdev",
+		{{"operation", "evdev_presence_source.verify_wake"}}));
+#endif
+}
+
+Result<bool> EvdevPresenceSource::drain_motion_events()
+{
+#if defined(__linux__) && defined(SW_FRONT_PROXIMITY)
+	if (!queue_motion_events_) return Result<bool>::success(false);
+	bool asserted = false;
+	for (std::size_t index = 0; index < 256; ++index) {
+		input_event event{};
+		const ssize_t count = ::read(event_queue_->file_descriptor, &event, sizeof(event));
+		if (count < 0 && errno == EINTR) continue;
+		if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+			return Result<bool>::success(asserted);
+		}
+		if (count < 0) {
+			return Result<bool>::failure(evdev_error(
+				ErrorCode::EvdevEventReadFailed, "Failed to read a queued presence event",
+				event_queue_->path, "evdev_presence_source.read_event", errno,
+				errno == EINTR || errno == EAGAIN));
+		}
+		if (count == 0) return Result<bool>::success(asserted);
+		if (count != static_cast<ssize_t>(sizeof(event))) {
+			return Result<bool>::failure(SupervisorError(
+				ErrorCode::EvdevEventReadFailed, "Presence event read returned a partial record",
+				{{"operation", "evdev_presence_source.read_event"}, {"path", event_queue_->path}}));
+		}
+		if (event.type == EV_SYN && event.code == SYN_DROPPED) {
+			return Result<bool>::failure(SupervisorError(
+				ErrorCode::EvdevEventReadFailed, "Presence event queue reported SYN_DROPPED",
+				{{"operation", "evdev_presence_source.read_event"}, {"path", event_queue_->path}}));
+		}
+		if (event.type != EV_SW || event.code != SW_FRONT_PROXIMITY) continue;
+		if (event.value != 0 && event.value != 1) {
+			return Result<bool>::failure(SupervisorError(
+				ErrorCode::EvdevEventReadFailed, "Presence event has an invalid switch value",
+				{{"operation", "evdev_presence_source.read_event"}, {"path", event_queue_->path}}));
+		}
+		if (event.value == 1) asserted = true;
+	}
+	return Result<bool>::failure(SupervisorError(
+		ErrorCode::EvdevEventReadFailed, "Presence event work budget was exhausted",
+		{{"operation", "evdev_presence_source.read_event"}, {"path", event_queue_->path}}));
+#else
+	return Result<bool>::failure(SupervisorError(
+		ErrorCode::PlatformUnsupported, "Motion event queues require Linux evdev",
+		{{"operation", "evdev_presence_source.drain_motion_events"}}));
+#endif
 }
 
 Result<bool> EvdevPresenceSource::presence_detected()
 {
 #if defined(__linux__) && defined(SW_FRONT_PROXIMITY)
-	if (!exact_device_name_.empty()) {
-		return discover_and_read_presence(exact_device_name_);
-	}
-	return read_presence_from_explicit_path(input_device_path_);
+	auto queue_ready = ensure_event_queue();
+	if (!queue_ready) return Result<bool>::failure(queue_ready.error());
+	auto state = exact_device_name_.empty() ? read_presence_from_explicit_path(input_device_path_)
+	                                       : discover_and_read_presence(exact_device_name_);
+	if (!state) return state;
+	auto wake = verify_wake_capability();
+	if (!wake) return Result<bool>::failure(wake.error());
+	auto asserted = drain_motion_events();
+	if (!asserted) return Result<bool>::failure(asserted.error());
+	return Result<bool>::success(state.value() || asserted.value());
 #else
 	return Result<bool>::failure(SupervisorError(
 		ErrorCode::PlatformUnsupported,

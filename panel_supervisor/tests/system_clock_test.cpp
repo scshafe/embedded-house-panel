@@ -24,7 +24,7 @@ namespace {
 bool synchronization_observation_rejects_query_failure()
 {
 	const auto result = detail::validate_system_clock_synchronization_observation(
-		false, false, EIO);
+		false, {}, EIO);
 	TEST_REQUIRE(!result.has_value());
 	TEST_REQUIRE(result.error().code() ==
 		     ErrorCode::SystemClockSynchronizationQueryFailed);
@@ -36,7 +36,7 @@ bool synchronization_observation_rejects_query_failure()
 bool synchronization_observation_marks_interrupted_query_retryable()
 {
 	const auto result = detail::validate_system_clock_synchronization_observation(
-		false, false, EINTR);
+		false, {}, EINTR);
 	TEST_REQUIRE(!result.has_value());
 	TEST_REQUIRE(result.error().code() ==
 		     ErrorCode::SystemClockSynchronizationQueryFailed);
@@ -46,18 +46,25 @@ bool synchronization_observation_marks_interrupted_query_retryable()
 
 bool synchronization_observation_rejects_untrusted_clock()
 {
-	const auto result =
-		detail::validate_system_clock_synchronization_observation(true, true, 0);
-	TEST_REQUIRE(!result.has_value());
-	TEST_REQUIRE(result.error().code() == ErrorCode::SystemClockUntrusted);
-	TEST_REQUIRE(result.error().retryable());
+	for (int mask = 1; mask < 8; ++mask) {
+		const detail::ClockReadinessFlags flags{
+			(mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0};
+		const auto result = detail::validate_system_clock_synchronization_observation(true, flags, 0);
+		TEST_REQUIRE(!result.has_value());
+		TEST_REQUIRE(result.error().code() == ErrorCode::SystemClockUntrusted);
+		TEST_REQUIRE(result.error().retryable());
+		const auto &context = result.error().context();
+		TEST_REQUIRE(context.at("time_error") == (flags.time_error ? "true" : "false"));
+		TEST_REQUIRE(context.at("sta_unsync") == (flags.unsynchronized ? "true" : "false"));
+		TEST_REQUIRE(context.at("sta_clockerr") == (flags.clock_error ? "true" : "false"));
+	}
 	return true;
 }
 
 bool synchronization_observation_accepts_kernel_trust()
 {
 	const auto result =
-		detail::validate_system_clock_synchronization_observation(true, false, 0);
+		detail::validate_system_clock_synchronization_observation(true, {}, 0);
 	TEST_REQUIRE(result.has_value());
 	return true;
 }

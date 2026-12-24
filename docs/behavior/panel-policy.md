@@ -100,8 +100,8 @@ are a backlight write failure, a required structured-log write failure, and a
 rejected or failed write of the explicitly configured state to
 `/sys/power/state`. ADR 0004 reserves the product invariant-fault policy for
 those three categories. Input-acquisition and policy-evaluation errors are
-separate typed operational faults; except for the bounded initial
-clock-readiness retry, the current scaffold also returns them through its fatal
+separate typed operational faults; except for clock-readiness retries at
+startup and on resume, the current scaffold also returns them through its fatal
 path rather than inventing presence, solar state, brightness, or a sleep mode.
 That fail-closed scaffold behavior is an implementation fact, not an approved
 addition to the durable invariant-fault list.

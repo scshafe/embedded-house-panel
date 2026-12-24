@@ -1,8 +1,9 @@
 # Presence sensor
 
-Status: initial Linux v6.12-oriented prototypes. No target compilation,
-electrical validation, overlay load, IRQ delivery, suspend entry, or wake cycle
-has been demonstrated on the house-panel hardware.
+Status: the stock FRDM gpio-keys path has measured vendor-image input, IRQ,
+persistent-boot, deep-suspend and PIR-wake evidence. These are vendor-bench
+observations, not project-kernel gate evidence or production defaults. The
+custom driver remains experimental.
 
 ## Domain ownership
 
@@ -64,3 +65,9 @@ including unresolved DeepSleep0 assumptions, is in
 **Amended 2026-09-25:** retargeted to the FRDM i.MX 8M Plus (ADR 0008):
 gpio-keys in the project overlay is the primary PIR path, the custom driver is
 ported as a secondary overlay, and the BeagleBone pin is history.
+
+**Amended 2026-12-23:** the owner approved using the measured stock gpio-keys
+path for the vendor bench's real-motion mode and inactivity suspend. Exact-name
+input, wake capability, live state/events and dynamic IRQ attribution are
+required before enablement. The ADR 0014 amendment preserves simulated mode
+and changes no production profile or installation boundary.

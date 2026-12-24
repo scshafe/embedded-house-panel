@@ -102,3 +102,8 @@ keyboard, and the defaults.
 **Amended 2026-11-10:** registered ADR 0016, the owner's acceptance of the NXP
 firmware licence with its four conditions. ADR 0015 is the weather decision,
 open on its own branch at the time; numbers are not reused.
+
+**Amended 2026-12-23:** registered the ADR 0014 real-motion amendment. The
+owner approved real PIR integration, inactivity suspend and motion wake,
+application installation in place of the desktop, and physical display
+verification. Simulated mode and every installation boundary remain unchanged.

@@ -52,6 +52,7 @@ add_library(panel_supervisor_linux_adapters STATIC
   src/offline_solar_calculator.cpp
   src/panel_supervisord_config.cpp
   src/rate_limited_stop_aware_suspend.cpp
+  src/rtc_guarded_suspend.cpp
   src/suspend_mode.cpp
   src/sysfs_backlight.cpp
   src/sysfs_suspend.cpp
@@ -80,6 +81,14 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(panel_supervisord PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 install(TARGETS panel_supervisord RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR})
+
+if(BHP_BUILD_RTC_MOTION_PROBE)
+  add_executable(rtc_motion_readiness_probe tools/rtc_motion_readiness_probe.cpp)
+  target_link_libraries(rtc_motion_readiness_probe PRIVATE panel_supervisor_linux_adapters)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(rtc_motion_readiness_probe PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+endif()
 
 add_executable(panel_supervisor_simulation
   simulation/panel_supervisor_simulation.cpp
@@ -211,6 +220,27 @@ if(BHP_BUILD_TESTS)
   add_test(NAME rate_limited_stop_aware_suspend_test
     COMMAND rate_limited_stop_aware_suspend_test
   )
+
+  add_executable(rtc_guarded_suspend_test tests/rtc_guarded_suspend_test.cpp)
+  target_link_libraries(rtc_guarded_suspend_test PRIVATE panel_supervisor_linux_adapters)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(rtc_guarded_suspend_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME rtc_guarded_suspend_test COMMAND rtc_guarded_suspend_test)
+
+  add_executable(activity_presence_source_test tests/activity_presence_source_test.cpp)
+  target_link_libraries(activity_presence_source_test PRIVATE panel_supervisor_linux_adapters)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(activity_presence_source_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME activity_presence_source_test COMMAND activity_presence_source_test)
+
+  add_executable(file_held_presence_source_test tests/file_held_presence_source_test.cpp)
+  target_link_libraries(file_held_presence_source_test PRIVATE panel_supervisor_linux_adapters)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(file_held_presence_source_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME file_held_presence_source_test COMMAND file_held_presence_source_test)
 
   add_executable(capture_closure_test tests/capture_closure_test.cpp)
   target_link_libraries(capture_closure_test PRIVATE panel_supervisor_linux_adapters)

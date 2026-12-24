@@ -6,6 +6,7 @@
 #include "panel_supervisor/sysfs_backlight.hpp"
 #include "panel_supervisor/sysfs_suspend.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <chrono>
@@ -48,6 +49,20 @@ constexpr const char *kSuspendRetryBackoffMilliseconds =
 constexpr const char *kMediaBrokerUid = "BHP_PANEL_SUPERVISOR_MEDIA_BROKER_UID";
 constexpr const char *kMediaWindowSocket = "BHP_PANEL_SUPERVISOR_MEDIA_WINDOW_SOCKET";
 constexpr const char *kTouchPresenceSeconds = "BHP_PANEL_SUPERVISOR_TOUCH_PRESENCE_SECONDS";
+constexpr const char *kPresenceRequireWake = "BHP_PANEL_SUPERVISOR_PRESENCE_REQUIRE_WAKE";
+constexpr const char *kPresenceEventQueue = "BHP_PANEL_SUPERVISOR_PRESENCE_EVENT_QUEUE";
+constexpr const char *kMaintenanceAwakePath = "BHP_PANEL_SUPERVISOR_MAINTENANCE_AWAKE_PATH";
+constexpr const char *kRtcWakealarmPath = "BHP_PANEL_SUPERVISOR_RTC_WAKEALARM_PATH";
+constexpr const char *kRtcSinceEpochPath = "BHP_PANEL_SUPERVISOR_RTC_SINCE_EPOCH_PATH";
+constexpr const char *kRtcProcPath = "BHP_PANEL_SUPERVISOR_RTC_PROC_PATH";
+constexpr const char *kRtcDeviceWakePath = "BHP_PANEL_SUPERVISOR_RTC_DEVICE_WAKE_PATH";
+constexpr const char *kWakeIrqPath = "BHP_PANEL_SUPERVISOR_WAKE_IRQ_PATH";
+constexpr const char *kWakeupCountPath = "BHP_PANEL_SUPERVISOR_WAKEUP_COUNT_PATH";
+constexpr const char *kInterruptsPath = "BHP_PANEL_SUPERVISOR_INTERRUPTS_PATH";
+constexpr const char *kPirIrqLabel = "BHP_PANEL_SUPERVISOR_PIR_IRQ_LABEL";
+constexpr const char *kRtcIrqLabel = "BHP_PANEL_SUPERVISOR_RTC_IRQ_LABEL";
+constexpr const char *kRtcFallbackSeconds = "BHP_PANEL_SUPERVISOR_RTC_FALLBACK_SECONDS";
+constexpr const char *kActivityDeadlineSeconds = "BHP_PANEL_SUPERVISOR_ACTIVITY_DEADLINE_SECONDS";
 constexpr long long kMaximumTouchPresenceSeconds = 3'600;
 
 constexpr long long kMinimumPollIntervalMilliseconds = 50;
@@ -58,7 +73,7 @@ constexpr long long kMaximumSuspendRetryBackoffMilliseconds = 300'000;
 constexpr long long kMinimumPresentationTimeoutMilliseconds = 1;
 constexpr long long kMaximumPresentationTimeoutMilliseconds = 60'000;
 
-constexpr std::array<const char *, 24> kKnownEnvironmentVariables{
+constexpr std::array<const char *, 38> kKnownEnvironmentVariables{
 	kLatitude,
 	kLongitude,
 	kPresenceGraceSeconds,
@@ -83,6 +98,20 @@ constexpr std::array<const char *, 24> kKnownEnvironmentVariables{
 	kMediaBrokerUid,
 	kMediaWindowSocket,
 	kTouchPresenceSeconds,
+	kPresenceRequireWake,
+	kPresenceEventQueue,
+	kMaintenanceAwakePath,
+	kRtcWakealarmPath,
+	kRtcSinceEpochPath,
+	kRtcProcPath,
+	kRtcDeviceWakePath,
+	kWakeIrqPath,
+	kWakeupCountPath,
+	kInterruptsPath,
+	kPirIrqLabel,
+	kRtcIrqLabel,
+	kRtcFallbackSeconds,
+	kActivityDeadlineSeconds,
 };
 
 const std::string *find_field(const std::map<std::string, std::string> &fields,
@@ -389,6 +418,97 @@ PanelSupervisordConfig::create(const std::map<std::string, std::string> &configu
 		}
 	}
 
+	std::optional<std::chrono::seconds> activity_deadline;
+	const std::string *activity_deadline_text = find_field(configuration_fields, kActivityDeadlineSeconds);
+	if (activity_deadline_text != nullptr && !activity_deadline_text->empty()) {
+		long long parsed_deadline = 0;
+		if (!parse_decimal_integer(*activity_deadline_text, parsed_deadline) || parsed_deadline < 30 ||
+		    parsed_deadline > 3600) {
+			invalid_fields[kActivityDeadlineSeconds] = "must_be_decimal_seconds_between_30_and_3600";
+		} else {
+			activity_deadline = std::chrono::seconds(parsed_deadline);
+		}
+		if (grace_seconds != 0) {
+			invalid_fields[kActivityDeadlineSeconds] = "requires_presence_grace_seconds_0";
+		}
+		if (touch_presence_hold) {
+			invalid_fields[kActivityDeadlineSeconds] = "mutually_exclusive_with_touch_presence_seconds";
+		}
+		if (!touch_result || !touch_result.value()) {
+			invalid_fields[kActivityDeadlineSeconds] = "requires_the_touch_observer";
+		}
+	}
+
+	auto parse_flag = [&configuration_fields, &invalid_fields](const char *name) {
+		const std::string *value = find_field(configuration_fields, name);
+		if (value == nullptr || value->empty() || *value == "0") return false;
+		if (*value != "1") {
+			invalid_fields[name] = "must_be_exactly_0_or_1";
+			return false;
+		}
+		return true;
+	};
+	const bool presence_require_wake = parse_flag(kPresenceRequireWake);
+	const bool presence_event_queue = parse_flag(kPresenceEventQueue);
+	const std::string *maintenance_awake_path = find_field(configuration_fields, kMaintenanceAwakePath);
+	if (maintenance_awake_path != nullptr && !maintenance_awake_path->empty() &&
+	    !is_explicit_path(*maintenance_awake_path)) {
+		invalid_fields[kMaintenanceAwakePath] = "must_be_absolute_and_placeholder_free";
+	}
+
+	const std::array<const char *, 9> rtc_fields{
+		kRtcWakealarmPath, kRtcSinceEpochPath, kRtcProcPath, kRtcDeviceWakePath,
+		kWakeIrqPath, kInterruptsPath, kPirIrqLabel, kRtcIrqLabel, kRtcFallbackSeconds};
+	const bool any_rtc_field = [&] {
+		for (const char *name : rtc_fields) {
+			const std::string *value = find_field(configuration_fields, name);
+			if (value != nullptr && !value->empty()) return true;
+		}
+		const std::string *wakeup_count = find_field(configuration_fields, kWakeupCountPath);
+		return wakeup_count != nullptr && !wakeup_count->empty();
+	}();
+	std::optional<RtcGuardedSuspendConfig> rtc_guard;
+	if (any_rtc_field) {
+		if (suspend_mode != SuspendMode::Mem) {
+			invalid_fields[kRtcFallbackSeconds] = "rtc_guard_requires_mem_suspend";
+		}
+		for (const char *name : rtc_fields) (void)require_field(configuration_fields, name, invalid_fields);
+		long long fallback_seconds = 0;
+		const std::string *fallback_text = find_field(configuration_fields, kRtcFallbackSeconds);
+		if (fallback_text != nullptr &&
+		    (!parse_decimal_integer(*fallback_text, fallback_seconds) || fallback_seconds < 30 ||
+		     fallback_seconds > 3600)) {
+			invalid_fields[kRtcFallbackSeconds] = "must_be_decimal_seconds_between_30_and_3600";
+		}
+		for (const char *name : {kRtcWakealarmPath, kRtcSinceEpochPath, kRtcProcPath,
+		                         kRtcDeviceWakePath, kWakeIrqPath, kInterruptsPath}) {
+			const std::string *value = find_field(configuration_fields, name);
+			if (value != nullptr && !value->empty() && !is_explicit_path(*value)) {
+				invalid_fields[name] = "must_be_absolute_and_placeholder_free";
+			}
+		}
+		const bool complete = std::all_of(rtc_fields.begin(), rtc_fields.end(), [&](const char *name) {
+			return invalid_fields.find(name) == invalid_fields.end();
+		});
+		const std::string *wakeup_count = find_field(configuration_fields, kWakeupCountPath);
+		if (wakeup_count != nullptr && !wakeup_count->empty() && !is_explicit_path(*wakeup_count)) {
+			invalid_fields[kWakeupCountPath] = "must_be_absolute_and_placeholder_free";
+		}
+		if (complete && fallback_seconds >= 30 && fallback_seconds <= 3600) {
+			rtc_guard = RtcGuardedSuspendConfig{
+				*find_field(configuration_fields, kRtcWakealarmPath),
+				*find_field(configuration_fields, kRtcSinceEpochPath),
+				*find_field(configuration_fields, kRtcProcPath),
+				*find_field(configuration_fields, kRtcDeviceWakePath),
+				*find_field(configuration_fields, kWakeIrqPath),
+				wakeup_count == nullptr ? std::string{} : *wakeup_count,
+				*find_field(configuration_fields, kInterruptsPath),
+				*find_field(configuration_fields, kPirIrqLabel),
+				*find_field(configuration_fields, kRtcIrqLabel),
+				static_cast<std::uint32_t>(fallback_seconds)};
+		}
+	}
+
 	if (has_presence_path && !is_explicit_path(*presence_path)) {
 		invalid_fields[kPresenceInputPath] = "must_be_absolute_and_placeholder_free";
 	}
@@ -425,8 +545,10 @@ PanelSupervisordConfig::create(const std::map<std::string, std::string> &configu
 	}
 
 	const auto evdev_result = has_presence_path
-				  ? EvdevPresenceSource::create(*presence_path)
-				  : EvdevPresenceSource::create_from_exact_device_name(*presence_name);
+				  ? EvdevPresenceSource::create(*presence_path, presence_require_wake,
+				                               presence_event_queue)
+				  : EvdevPresenceSource::create_from_exact_device_name(
+				        *presence_name, presence_require_wake, presence_event_queue);
 	if (!evdev_result) {
 		merge_error_context(invalid_fields, evdev_result.error());
 	}
@@ -477,7 +599,10 @@ PanelSupervisordConfig::create(const std::map<std::string, std::string> &configu
 		has_mem_sleep_path ? *mem_sleep_path : std::string{},
 		has_mem_sleep_state ? *mem_sleep_state : std::string{},
 		std::chrono::milliseconds(poll_interval_milliseconds),
-		std::chrono::milliseconds(suspend_retry_backoff_milliseconds));
+		std::chrono::milliseconds(suspend_retry_backoff_milliseconds),
+		std::move(rtc_guard),
+		maintenance_awake_path == nullptr ? std::string{} : *maintenance_awake_path,
+		presence_require_wake, presence_event_queue, activity_deadline);
 	configuration.touch_configuration_ = touch_result.value();
 	configuration.media_broker_uid_ = media_broker_uid;
 	configuration.media_window_socket_ = media_window_socket;
@@ -494,7 +619,12 @@ PanelSupervisordConfig::PanelSupervisordConfig(
 	const SuspendMode suspend_mode, std::string power_state_path,
 	std::string mem_sleep_path, std::string mem_sleep_state,
 	const std::chrono::milliseconds poll_interval,
-	const std::chrono::milliseconds suspend_retry_backoff)
+	const std::chrono::milliseconds suspend_retry_backoff,
+	std::optional<RtcGuardedSuspendConfig> rtc_guard,
+	std::string maintenance_awake_path,
+	const bool presence_require_wake,
+	const bool presence_event_queue,
+	const std::optional<std::chrono::seconds> activity_deadline)
     : supervisor_config_(std::move(supervisor_config)), latitude_degrees_(latitude_degrees),
       longitude_degrees_(longitude_degrees), presence_input_path_(std::move(presence_input_path)),
 	  presence_input_name_(std::move(presence_input_name)),
@@ -505,7 +635,10 @@ PanelSupervisordConfig::PanelSupervisordConfig(
 	  power_state_path_(std::move(power_state_path)),
 	  mem_sleep_path_(std::move(mem_sleep_path)),
 	  mem_sleep_state_(std::move(mem_sleep_state)), poll_interval_(poll_interval),
-	  suspend_retry_backoff_(suspend_retry_backoff)
+	  suspend_retry_backoff_(suspend_retry_backoff), rtc_guard_(std::move(rtc_guard)),
+	  maintenance_awake_path_(std::move(maintenance_awake_path)),
+	  presence_require_wake_(presence_require_wake), presence_event_queue_(presence_event_queue),
+	  activity_deadline_(activity_deadline)
 {
 }
 

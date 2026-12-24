@@ -16,7 +16,7 @@ namespace house_panel::supervisor {
 namespace detail {
 
 Result<void> validate_system_clock_synchronization_observation(
-	const bool query_succeeded, const bool kernel_reports_unsynchronized,
+	const bool query_succeeded, const ClockReadinessFlags flags,
 	const int query_error_number)
 {
 	if (!query_succeeded) {
@@ -27,11 +27,14 @@ Result<void> validate_system_clock_synchronization_observation(
 			 {"operation", "system_clock.query_synchronization"}},
 			query_error_number == EINTR || query_error_number == EAGAIN));
 	}
-	if (kernel_reports_unsynchronized) {
+	if (flags.time_error || flags.unsynchronized || flags.clock_error) {
 		return Result<void>::failure(SupervisorError(
 			ErrorCode::SystemClockUntrusted,
 			"Failed to use the system clock because Linux reports it unsynchronized",
-			{{"operation", "system_clock.validate_synchronization"}}, true));
+			{{"operation", "system_clock.validate_synchronization"},
+			 {"time_error", flags.time_error ? "true" : "false"},
+			 {"sta_unsync", flags.unsynchronized ? "true" : "false"},
+			 {"sta_clockerr", flags.clock_error ? "true" : "false"}}, true));
 	}
 	return Result<void>::success();
 }
@@ -45,11 +48,9 @@ Result<std::chrono::system_clock::time_point> SystemClock::now()
 	errno = 0;
 	const int time_state = ::adjtimex(&clock_status);
 	const int query_error_number = errno;
-	const bool kernel_reports_unsynchronized =
-		time_state == TIME_ERROR ||
-		(clock_status.status & (STA_UNSYNC | STA_CLOCKERR)) != 0;
 	const auto readiness_result = detail::validate_system_clock_synchronization_observation(
-		time_state >= 0, kernel_reports_unsynchronized, query_error_number);
+		time_state >= 0, {time_state == TIME_ERROR, (clock_status.status & STA_UNSYNC) != 0,
+				  (clock_status.status & STA_CLOCKERR) != 0}, query_error_number);
 	if (!readiness_result) {
 		return Result<std::chrono::system_clock::time_point>::failure(
 			readiness_result.error());

@@ -10,7 +10,7 @@ It only reads /etc/house-panel, which the owner writes. It installs no package a
 services run under bare UIDs through setpriv. Every record says bench_not_gate_evidence.
 
 Usage: bench_board.py install TARBALL SHA256 | rollback | uninstall [--purge] | status
-       bench_board.py prepare | presence | exec SERVICE      (the units' entry points)
+       bench_board.py prepare | verify-motion SECONDS | presence | exec SERVICE
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import socket
@@ -69,10 +70,18 @@ KEEP_RELEASES = 2
 # The panel, as the demo found it on 2026-10-18 (docs/operations/frdm-bringup.md).
 TOUCH_NAME = 'Goodix Capacitive TouchScreen'
 BACKLIGHT = PREFIX/'sys/class/backlight/2-0045'
-PIR_NAME = 'bhp-sim-pir'
+SIM_PIR_NAME = 'bhp-sim-pir'
+MOTION_PIR_NAME = 'bhp-frdm-pir-gpio-keys'
+MOTION_IRQ_LABEL = 'bhp-frdm-pir-presence-switch'
+MOTION_PROOF_RUNTIME = RUN/'motion-proof.json'
+MOTION_PROOF_STATE = STATE/'motion/proof.json'
+MAINTENANCE_AWAKE = '/run/house-panel/maintenance-awake'
 # The array's ALSA device, measured on 2026-10-19 (docs/hardware/xvf3800-array-on-frdm.md).
 ARRAY_PCM = 'hw:CARD=L16K6Ch,DEV=0'
 PRESENCE_RESEND_SECONDS = 15
+EV_SYN = 0
+SYN_REPORT = 0
+SYN_DROPPED = 3
 UTC = datetime.timezone.utc
 
 
@@ -151,7 +160,8 @@ def bench_config() -> dict:
         config = json.loads(path.read_text())
     except ValueError:
         raise BenchError('BENCH.CONFIG_INVALID.JSON') from None
-    allowed = {'latitude', 'longitude', 'timezone', 'rotation', 'awake', 'touch_presence_seconds'}
+    allowed = {'latitude', 'longitude', 'timezone', 'rotation', 'awake', 'touch_presence_seconds',
+               'presence_mode', 'inactivity_seconds', 'rtc_fallback_seconds', 'suspend_retry_backoff_seconds'}
     if not isinstance(config, dict) or set(config) - allowed:
         raise BenchError('BENCH.CONFIG_INVALID.KEYS')
 
@@ -177,8 +187,27 @@ def bench_config() -> dict:
     hold = config.get('touch_presence_seconds', 300)
     if isinstance(hold, bool) or not isinstance(hold, int) or not 1 <= hold <= 3600:
         raise BenchError('BENCH.CONFIG_INVALID.TOUCH_PRESENCE_SECONDS')
+    mode = config.get('presence_mode', 'simulated')
+    if mode not in ('simulated', 'motion'):
+        raise BenchError('BENCH.CONFIG_INVALID.PRESENCE_MODE')
+    motion_keys = {'inactivity_seconds', 'rtc_fallback_seconds', 'suspend_retry_backoff_seconds'}
+    if mode == 'simulated' and set(config) & motion_keys:
+        raise BenchError('BENCH.CONFIG_INVALID.MOTION_ONLY')
+    if mode == 'motion' and set(config) & {'awake', 'touch_presence_seconds'}:
+        raise BenchError('BENCH.CONFIG_INVALID.SIMULATED_ONLY')
+    inactivity = config.get('inactivity_seconds', 300)
+    if isinstance(inactivity, bool) or not isinstance(inactivity, int) or not 30 <= inactivity <= 3600:
+        raise BenchError('BENCH.CONFIG_INVALID.INACTIVITY_SECONDS')
+    fallback = config.get('rtc_fallback_seconds', 3600)
+    if isinstance(fallback, bool) or not isinstance(fallback, int) or not 30 <= fallback <= 3600:
+        raise BenchError('BENCH.CONFIG_INVALID.RTC_FALLBACK_SECONDS')
+    backoff = config.get('suspend_retry_backoff_seconds', 60)
+    if isinstance(backoff, bool) or not isinstance(backoff, int) or not 10 <= backoff <= 300:
+        raise BenchError('BENCH.CONFIG_INVALID.SUSPEND_RETRY_BACKOFF_SECONDS')
     return {'latitude': latitude, 'longitude': longitude, 'timezone': timezone, 'rotation': rotation,
-            'awake': awake, 'touch_presence_seconds': hold}
+            'awake': awake, 'touch_presence_seconds': hold, 'presence_mode': mode,
+            'inactivity_seconds': inactivity, 'rtc_fallback_seconds': fallback,
+            'suspend_retry_backoff_seconds': backoff}
 
 
 def optional_config(service: str) -> dict | None:
@@ -237,8 +266,17 @@ def voice_lab_settings() -> dict | None:
     return settings
 
 
+def configured_presence_mode() -> str:
+    if not (CONFIG/'bench.json').is_file():
+        return 'simulated'
+    return bench_config()['presence_mode']
+
+
 def enabled_services() -> list[str]:
-    return [name for name in SERVICES if name not in OPTIONAL or (CONFIG/OPTIONAL[name]).is_file()]
+    services = list(SERVICES)
+    if configured_presence_mode() == 'motion':
+        services = [name for name in services if name not in ('pir', 'presence')]
+    return services
 
 
 # -- the hardware the demo found -----------------------------------------------------------
@@ -255,6 +293,159 @@ def input_device(name: str) -> Path:
     if len(matches) != 1:
         raise BenchError('BENCH.EXACT_INPUT_DEVICE_REQUIRED')
     return matches[0]
+
+
+def evdev_switch(device: Path) -> bool:
+    """Real EV_SW/SW_FRONT_PROXIMITY capability and current state, with no event-node guess."""
+    descriptor = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        request = (2 << 30) | (8 << 16) | (ord('E') << 8)
+        capability = fcntl.ioctl(descriptor, request | 0x25, bytes(8))
+        state = fcntl.ioctl(descriptor, request | 0x1b, bytes(8))
+        bit = 1 << 0x0b
+        if not int.from_bytes(capability, 'little') & bit:
+            raise BenchError('BENCH.MOTION_CAPABILITY_MISSING')
+        return bool(int.from_bytes(state, 'little') & bit)
+    finally:
+        os.close(descriptor)
+
+
+def irq_observation(label: str) -> dict:
+    suffix = ' ' + label
+    rows = []
+    for line in (PREFIX/'proc/interrupts').read_text().splitlines():
+        if not line.endswith(suffix):
+            continue
+        fields = line.strip().split()
+        number = int(fields[0].rstrip(':'))
+        counts = []
+        for field in fields[1:]:
+            if not field.isdigit():
+                break
+            counts.append(int(field))
+        rows.append({'number': number, 'count': sum(counts)})
+    if len(rows) != 1:
+        raise BenchError('BENCH.MOTION_IRQ_REQUIRED')
+    return rows[0]
+
+
+def motion_device() -> dict:
+    device = input_device(MOTION_PIR_NAME)
+    event = device.name
+    wake = PREFIX/'sys/class/input'/event/'device/device/power/wakeup'
+    if not wake.is_file() or wake.read_text().strip() != 'enabled':
+        raise BenchError('BENCH.MOTION_WAKE_DISABLED')
+    irq = irq_observation(MOTION_IRQ_LABEL)
+    return {'path': str(device), 'name': MOTION_PIR_NAME, 'irq_label': MOTION_IRQ_LABEL,
+            'irq': irq, 'state': evdev_switch(device)}
+
+
+def rtc_health() -> int:
+    wakealarm = PREFIX/'sys/class/rtc/rtc0/wakealarm'
+    if wakealarm.read_text().strip():
+        raise BenchError('BENCH.RTC_ALARM_EXISTS')
+    proc = (PREFIX/'proc/driver/rtc').read_text()
+    for key in ('alarm_IRQ', 'alrm_pending'):
+        match = re.search(r'^' + key + r'\s*:\s*(\S+)\s*$', proc, re.MULTILINE)
+        if not match or match[1] != 'no':
+            raise BenchError('BENCH.RTC_ALARM_EXISTS')
+    return int((PREFIX/'sys/class/rtc/rtc0/since_epoch').read_text().strip())
+
+
+def boot_id() -> str:
+    return (PREFIX/'proc/sys/kernel/random/boot_id').read_text().strip()
+
+
+def motion_proof(require_runtime: bool) -> dict:
+    path = MOTION_PROOF_RUNTIME if require_runtime or MOTION_PROOF_RUNTIME.is_file() else MOTION_PROOF_STATE
+    if not path.is_file():
+        raise BenchError('BENCH.MOTION_PROOF_REQUIRED')
+    try:
+        proof = json.loads(path.read_text())
+    except ValueError:
+        raise BenchError('BENCH.MOTION_PROOF_INVALID') from None
+    expected = {'schema', 'boot_id', 'input_name', 'irq_label', 'asserted', 'released', 'irq_delta', 'evidence'}
+    if (not isinstance(proof, dict) or set(proof) != expected
+            or proof['schema'] != 'bhp.bench-motion-proof.v1'
+            or proof['input_name'] != MOTION_PIR_NAME or proof['irq_label'] != MOTION_IRQ_LABEL
+            or proof['evidence'] != EVIDENCE
+            or not isinstance(proof['boot_id'], str) or not proof['boot_id']
+            or any(isinstance(proof[key], bool) or not isinstance(proof[key], int) or proof[key] < minimum
+                   for key, minimum in (('asserted', 1), ('released', 1), ('irq_delta', 2)))):
+        raise BenchError('BENCH.MOTION_PROOF_INVALID')
+    if path == MOTION_PROOF_RUNTIME and proof['boot_id'] != boot_id():
+        raise BenchError('BENCH.MOTION_PROOF_STALE')
+    return proof
+
+
+def verify_motion(seconds: int) -> dict:
+    if bench_config()['presence_mode'] != 'motion':
+        raise BenchError('BENCH.MOTION_MODE_REQUIRED')
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= 86400:
+        raise BenchError('BENCH.USAGE')
+    health = motion_device()
+    if health['state']:
+        raise BenchError('BENCH.MOTION_NOT_IDLE')
+    epoch_before = rtc_health()
+    irq_before = motion_device()['irq']['count']
+    device = Path(health['path'])
+    descriptor = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
+    completed_edges = 0
+    pending_edge = None
+    record = struct.Struct('=qqHHi')
+    deadline = time.monotonic() + seconds
+
+    def completed_proof() -> dict | None:
+        if completed_edges != 2:
+            return None
+        irq_after = irq_observation(MOTION_IRQ_LABEL)['count']
+        if irq_after - irq_before < 2:
+            return None
+        epoch_after = rtc_health()
+        if epoch_after <= epoch_before:
+            return None
+        return {'schema': 'bhp.bench-motion-proof.v1', 'boot_id': boot_id(),
+                'input_name': MOTION_PIR_NAME, 'irq_label': MOTION_IRQ_LABEL,
+                'asserted': 1, 'released': 1, 'irq_delta': irq_after - irq_before,
+                'evidence': EVIDENCE}
+
+    print(json.dumps({'message': 'motion_listening', 'window_seconds': seconds, 'evidence': EVIDENCE}), flush=True)
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                readable, _, _ = select.select([descriptor], [], [], min(remaining, 1.0))
+                data = os.read(descriptor, record.size * 32) if readable else b''
+            except OSError:
+                raise BenchError('BENCH.MOTION_EVENT_READ_FAILED') from None
+            if readable and not data:
+                raise BenchError('BENCH.MOTION_DEVICE_DISCONNECTED')
+            if len(data) % record.size:
+                raise BenchError('BENCH.MOTION_EVENT_READ_FAILED')
+            for offset in range(0, len(data), record.size):
+                _, _, event_type, code, value = record.unpack(data[offset:offset + record.size])
+                if event_type == EV_SYN and code == SYN_DROPPED:
+                    raise BenchError('BENCH.MOTION_STREAM_DROPPED')
+                if event_type == EV_SYN and code == SYN_REPORT:
+                    if pending_edge is not None:
+                        completed_edges += 1
+                    pending_edge = None
+                    continue
+                if completed_edges == 2 or event_type != 5 or code != 0x0b:
+                    continue
+                if pending_edge is not None or value != (1 if completed_edges == 0 else 0):
+                    raise BenchError('BENCH.MOTION_EVENT_ORDER_INVALID')
+                pending_edge = value
+            proof = completed_proof()
+            if proof is not None:
+                RUN.mkdir(parents=True, exist_ok=True)
+                write_text(MOTION_PROOF_RUNTIME, json.dumps(proof, sort_keys=True) + '\n', 0o600)
+                return proof
+    finally:
+        os.close(descriptor)
+    raise BenchError('BENCH.MOTION_EVENTS_REQUIRED')
 
 
 def touch_device() -> dict:
@@ -294,20 +485,39 @@ def devices(seconds: float = 30) -> tuple[dict, dict]:
 # -- prepare: runtime directories and the supervisor's settings, at every start --------------------
 
 def supervisor_environment(config: dict, touch: dict) -> dict:
-    return {'LATITUDE': config['latitude'], 'LONGITUDE': config['longitude'], 'PRESENCE_GRACE_SECONDS': 30,
-            'PRESENCE_INPUT_NAME': PIR_NAME, 'BACKLIGHT_PATH': '/sys/class/backlight/2-0045/brightness',
-            'BACKLIGHT_MAX_PATH': '/sys/class/backlight/2-0045/max_brightness',
-            'MODE_SOCKET': '/run/house-panel/lifecycle/mode.sock', 'PANEL_UI_UID': UI_UID,
-            'PRESENTATION_TIMEOUT_MILLISECONDS': 1500, 'DAY_BRIGHTNESS': 70, 'NIGHT_BRIGHTNESS': 12,
-            'GRACE_DAY_BRIGHTNESS': 60, 'GRACE_NIGHT_BRIGHTNESS': 4, 'OFF_BRIGHTNESS': 0,
-            'SUSPEND_MODE': 'disabled', 'POLL_INTERVAL_MILLISECONDS': 1000,
-            'TOUCH_INPUT_PATH': touch['path'], 'TOUCH_INPUT_NAME': touch['name'],
-            'TOUCH_PROTOCOL': touch['protocol'], 'TOUCH_X_MIN': touch['x_min'], 'TOUCH_X_MAX': touch['x_max'],
-            'TOUCH_Y_MIN': touch['y_min'], 'TOUCH_Y_MAX': touch['y_max'], 'TOUCH_CONTACT_KEY': touch['contact_key'],
-            'TOUCH_SLOTS': touch['slots'], 'TOUCH_SOCKET': '/run/house-panel/touch/observations.sock',
-            'TOUCH_TTL_MILLISECONDS': 1500, 'TOUCH_MAX_CONTACT_MILLISECONDS': 4000, 'TOUCH_MAX_OBSERVATIONS': 128,
-            'TOUCH_PRESENCE_SECONDS': config['touch_presence_seconds'],
-            'MEDIA_BROKER_UID': BROKER_UID, 'MEDIA_WINDOW_SOCKET': '/run/house-panel/media/window.sock'}
+    motion = config['presence_mode'] == 'motion'
+    values = {'LATITUDE': config['latitude'], 'LONGITUDE': config['longitude'],
+              'PRESENCE_GRACE_SECONDS': 0 if motion else 30,
+              'PRESENCE_INPUT_NAME': MOTION_PIR_NAME if motion else SIM_PIR_NAME,
+              'BACKLIGHT_PATH': '/sys/class/backlight/2-0045/brightness',
+              'BACKLIGHT_MAX_PATH': '/sys/class/backlight/2-0045/max_brightness',
+              'MODE_SOCKET': '/run/house-panel/lifecycle/mode.sock', 'PANEL_UI_UID': UI_UID,
+              'PRESENTATION_TIMEOUT_MILLISECONDS': 1500, 'DAY_BRIGHTNESS': 70, 'NIGHT_BRIGHTNESS': 12,
+              'GRACE_DAY_BRIGHTNESS': 60, 'GRACE_NIGHT_BRIGHTNESS': 4, 'OFF_BRIGHTNESS': 0,
+              'SUSPEND_MODE': 'mem' if motion else 'disabled', 'POLL_INTERVAL_MILLISECONDS': 1000,
+              'TOUCH_INPUT_PATH': touch['path'], 'TOUCH_INPUT_NAME': touch['name'],
+              'TOUCH_PROTOCOL': touch['protocol'], 'TOUCH_X_MIN': touch['x_min'], 'TOUCH_X_MAX': touch['x_max'],
+              'TOUCH_Y_MIN': touch['y_min'], 'TOUCH_Y_MAX': touch['y_max'], 'TOUCH_CONTACT_KEY': touch['contact_key'],
+              'TOUCH_SLOTS': touch['slots'], 'TOUCH_SOCKET': '/run/house-panel/touch/observations.sock',
+              'TOUCH_TTL_MILLISECONDS': 1500, 'TOUCH_MAX_CONTACT_MILLISECONDS': 4000,
+              'TOUCH_MAX_OBSERVATIONS': 128,
+              'MEDIA_BROKER_UID': BROKER_UID, 'MEDIA_WINDOW_SOCKET': '/run/house-panel/media/window.sock'}
+    if not motion:
+        values['TOUCH_PRESENCE_SECONDS'] = config['touch_presence_seconds']
+    if motion:
+        values.update({
+            'POWER_STATE_PATH': '/sys/power/state', 'MEM_SLEEP_PATH': '/sys/power/mem_sleep',
+            'MEM_SLEEP_STATE': 'deep', 'ACTIVITY_DEADLINE_SECONDS': config['inactivity_seconds'],
+            'SUSPEND_RETRY_BACKOFF_MILLISECONDS': config['suspend_retry_backoff_seconds'] * 1000,
+            'PRESENCE_REQUIRE_WAKE': 1, 'PRESENCE_EVENT_QUEUE': 1,
+            'MAINTENANCE_AWAKE_PATH': MAINTENANCE_AWAKE,
+            'RTC_WAKEALARM_PATH': '/sys/class/rtc/rtc0/wakealarm',
+            'RTC_SINCE_EPOCH_PATH': '/sys/class/rtc/rtc0/since_epoch',
+            'RTC_PROC_PATH': '/proc/driver/rtc', 'RTC_DEVICE_WAKE_PATH': '/sys/class/rtc/rtc0/device/power/wakeup',
+            'WAKE_IRQ_PATH': '/sys/power/pm_wakeup_irq', 'WAKEUP_COUNT_PATH': '/sys/power/wakeup_count',
+            'INTERRUPTS_PATH': '/proc/interrupts', 'PIR_IRQ_LABEL': MOTION_IRQ_LABEL,
+            'RTC_IRQ_LABEL': 'rtc alarm', 'RTC_FALLBACK_SECONDS': config['rtc_fallback_seconds']})
+    return values
 
 
 def prepare() -> dict:
@@ -328,7 +538,7 @@ def prepare() -> dict:
     make_directory(RUN/'ingest', REPORTER_UID, INGEST_GID, 0o2750)
     make_directory(STATE, 0, 0, 0o755)
     make_directory(STATE/'study', UI_UID, UI_UID, 0o700)
-    make_directory(STATE/'weather', UI_UID, UI_UID, 0o700)  # the live forecast (ADR 0015)
+    make_directory(STATE/'weather', UI_UID, UI_UID, 0o700)  # ADR 0015 weather state; B1 coordinates are not shared
     make_directory(STATE/'media', BROKER_UID, BROKER_UID, 0o700)
     make_directory(STATE/'voice-lab-handoff', UPLOADER_UID, VOICE_HANDOFF_GID, 0o2770)
     make_directory(STATE/'report-handoff', REPORTER_UID, REPORT_HANDOFF_GID, 0o2770)
@@ -345,11 +555,17 @@ def prepare() -> dict:
         write_text(profile, json.dumps(voice_lab['board_profile']) + '\n', 0o600)
         chown(profile, UPLOADER_UID, UPLOADER_UID)
     touch, drm = devices()
+    if config['presence_mode'] == 'motion':
+        motion_device()
+        rtc_health()
+        proof = motion_proof(require_runtime=False)
+        make_directory(STATE/'motion', 0, 0, 0o700)
+        write_text(MOTION_PROOF_STATE, json.dumps(proof, sort_keys=True) + '\n', 0o600)
     values = supervisor_environment(config, touch)
     write_text(RUN/'supervisor.env', ''.join(f'BHP_PANEL_SUPERVISOR_{k}={v}\n' for k, v in values.items()), 0o600)
     record = {'touch': touch, 'drm': drm, 'rotation': config['rotation'], 'timezone': config['timezone'],
               'study_config': study.is_file(), 'reporter': reporter is not None, 'music': music is not None,
-              'voice_lab': voice_lab is not None, 'evidence': EVIDENCE}
+              'voice_lab': voice_lab is not None, 'presence_mode': config['presence_mode'], 'evidence': EVIDENCE}
     write_text(RUN/'runtime.json', json.dumps(record, indent=2) + '\n')
     return record
 
@@ -366,6 +582,8 @@ def awake(now: datetime.datetime, hours: dict) -> bool:
 def presence(cycles: int | None = None) -> None:
     """Holds the simulated PIR present during the awake hours; the supervisor adds touches."""
     config = bench_config()
+    if config['presence_mode'] != 'simulated':
+        raise BenchError('BENCH.SIMULATED_PIR_REFUSED_IN_MOTION_MODE')
     zone = zoneinfo.ZoneInfo(config['timezone'])
     done = 0
     while cycles is None or done < cycles:
@@ -400,8 +618,12 @@ def service_command(name: str, runtime: dict) -> list[str]:
     run = '/run/house-panel'
     state = str(BOARD_INSTALL/'state')
     if name == 'pir':
+        if configured_presence_mode() != 'simulated':
+            raise BenchError('BENCH.SIMULATED_PIR_REFUSED_IN_MOTION_MODE')
         return [bin_ + '/bhp-sim-pir']
     if name == 'presence':
+        if configured_presence_mode() != 'simulated':
+            raise BenchError('BENCH.SIMULATED_PIR_REFUSED_IN_MOTION_MODE')
         return ['/usr/bin/python3', '-I', str(BOARD_INSTALL/'current/bench_board.py'), 'presence']
     if name == 'supervisor':
         return [bin_ + '/panel_supervisord']
@@ -536,7 +758,7 @@ def exec_service(name: str) -> int:
 # -- units ---------------------------------------------------------------------------------
 
 def unit_text(name: str) -> str:
-    after = ' '.join(f'bhp-bench-{other}.service' for other in AFTER.get(name, ()))
+    after = ' '.join(f'bhp-bench-{other}.service' for other in AFTER.get(name, ()) if other in enabled_services())
     condition = f'ConditionPathExists=/etc/house-panel/{OPTIONAL[name]}\n' if name in OPTIONAL else ''
     return (f'# Installed by bench_board.py (ADR 0014); {EVIDENCE}. Removed by its uninstall.\n'
             f'[Unit]\nDescription=House panel bench: {name}\nPartOf={TARGET}\n'
@@ -554,7 +776,7 @@ def prepare_unit_text() -> str:
 
 
 def target_text() -> str:
-    units = ' '.join(['bhp-bench-prepare.service'] + [f'bhp-bench-{name}.service' for name in SERVICES])
+    units = ' '.join(['bhp-bench-prepare.service'] + [f'bhp-bench-{name}.service' for name in enabled_services()])
     return (f'# Installed by bench_board.py (ADR 0014); {EVIDENCE}. Removed by its uninstall.\n'
             f'[Unit]\nDescription=House panel bench (ADR 0014)\nWants={units}\nAfter={units}\n\n'
             '[Install]\nWantedBy=multi-user.target\n')
@@ -562,7 +784,7 @@ def target_text() -> str:
 
 def unit_files() -> dict[str, str]:
     files = {TARGET: target_text(), 'bhp-bench-prepare.service': prepare_unit_text()}
-    files.update({f'bhp-bench-{name}.service': unit_text(name) for name in SERVICES})
+    files.update({f'bhp-bench-{name}.service': unit_text(name) for name in enabled_services()})
     return files
 
 
@@ -622,7 +844,12 @@ def weston_state() -> dict:
 
 def install_units() -> None:
     UNIT_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    for name, text in unit_files().items():
+    files = unit_files()
+    for name in ('pir', 'presence'):
+        path = UNIT_DIRECTORY/f'bhp-bench-{name}.service'
+        if f'bhp-bench-{name}.service' not in files:
+            path.unlink(missing_ok=True)
+    for name, text in files.items():
         write_text(UNIT_DIRECTORY/name, text)
     systemctl('daemon-reload')
 
@@ -631,7 +858,11 @@ def install(tarball: str, expected: str) -> dict:
     if not re.fullmatch(r'[0-9a-f]{64}', expected):
         raise BenchError('BENCH.USAGE')
     # Without a valid configuration the bench cannot start, and weston would be off: refuse first.
-    bench_config()
+    config = bench_config()
+    if config['presence_mode'] == 'motion':
+        motion_device()
+        rtc_health()
+        motion_proof(require_runtime=True)
     reporter_settings(), music_settings(), voice_lab_settings()
     source = Path(tarball)
     if not source.is_file() or sha256_file(source) != expected:
@@ -698,7 +929,8 @@ def uninstall(purge: bool) -> dict:
     systemctl('stop', TARGET, *[f'bhp-bench-{name}.service' for name in SERVICES], 'bhp-bench-prepare.service',
               check=False)
     systemctl('disable', TARGET, check=False)
-    for name in unit_files():
+    unit_names = [TARGET, 'bhp-bench-prepare.service'] + [f'bhp-bench-{name}.service' for name in SERVICES]
+    for name in unit_names:
         (UNIT_DIRECTORY/name).unlink(missing_ok=True)
     systemctl('daemon-reload', check=False)
     for unit in WESTON_UNITS:
@@ -731,7 +963,9 @@ def uninstall(purge: bool) -> dict:
 def status() -> dict:
     units = ['bhp-bench-prepare.service'] + [f'bhp-bench-{name}.service' for name in SERVICES]
     try:
-        config = {'bench': 'valid', **{k: v for k, v in bench_config().items() if k in ('timezone', 'rotation', 'awake')}}
+        settings = bench_config()
+        config = {'bench': 'valid', 'presence_mode': settings['presence_mode'],
+                  **{k: v for k, v in settings.items() if k in ('timezone', 'rotation', 'awake')}}
     except BenchError as error:
         config = {'bench': str(error)}
     record = read_record()
@@ -756,6 +990,12 @@ def main(arguments: list[str]) -> dict | None:
         return status()
     if arguments == ['prepare']:
         return prepare()
+    if len(arguments) == 2 and arguments[0] == 'verify-motion':
+        try:
+            seconds = int(arguments[1])
+        except ValueError:
+            raise BenchError('BENCH.USAGE') from None
+        return verify_motion(seconds)
     if arguments == ['presence']:
         presence()
         return None
