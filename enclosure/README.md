@@ -2,9 +2,9 @@
 
 The mirror unit's enclosure: its layout parameters, the fit check, and the
 source CAD with its STEP, STL and 3MF exports (the
-[fit-check enclosure plan](../.claude/plans/2026-10-20-mirror-unit-fit-check-enclosure.md)). The design
+[fit-check enclosure plan](../docs/plans/2026-10-20-mirror-unit-fit-check-enclosure.md)). The design
 requirements are in the [enclosure plan](../docs/hardware/enclosure-plan.md)
-and the [mirror-unit packaging plan](../.claude/plans/2026-10-11-mirror-unit-packaging.md).
+and the [mirror-unit packaging plan](../docs/plans/2026-10-11-mirror-unit-packaging.md).
 
 | Path | What it is |
 |---|---|

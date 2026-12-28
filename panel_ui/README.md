@@ -145,7 +145,7 @@ with production TLS only and the panel's tailnet identity (ADR 0010). It
 excludes `--lexinet-config`. This is the runtime the FRDM board uses until the
 display cutover; the ordinary entry point stays fail-dark, and its runs remain
 development records, not gate evidence
-([plan](../.claude/plans/2026-10-18-vocabulary-study-on-the-board.md)).
+([plan](../docs/plans/2026-10-18-vocabulary-study-on-the-board.md)).
 
 **Amended 2026-09-25 (approved UI review):** the shared renderer uses pinned
 [project fonts](../shared/panel_fonts/README.md), a consistent layout grid,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Board side of the FRDM panel UI demo (.claude/plans/2026-10-18-frdm-panel-ui-demo.md).
+"""Board side of the FRDM panel UI demo (docs/plans/2026-10-18-frdm-panel-ui-demo.md).
 
 Runs as root on the NXP vendor image, from the unpacked bundle in /tmp/bhp-demo.
 It writes only under /tmp/bhp-demo and /run/bhp-sim (both tmpfs), the backlight

@@ -5,7 +5,7 @@
 Authority: [ADR 0008](../decisions/0008-adopt-frdm-imx8mplus-and-waveshare-7-inch-dsi-development-platform.md).
 Board facts: [`config/boards/frdm-imx8mp.env`](../../config/boards/frdm-imx8mp.env).
 Evidence scripts: [`hardware_tests/frdm/`](../../hardware_tests/README.md#frdm-imx-8m-plus-gate-evidence).
-Plan: [`.claude/plans/2026-09-25-frdm-hardware-baseline.md`](../../.claude/plans/2026-09-25-frdm-hardware-baseline.md).
+Plan: [`docs/plans/2026-09-25-frdm-hardware-baseline.md`](../../docs/plans/2026-09-25-frdm-hardware-baseline.md).
 
 Status: written before the board arrived; ARRIVAL-01 and -03 to -06 have run
 since (see [Arrival status](#arrival-status-2026-10-05)). No gate is closed.
@@ -172,7 +172,7 @@ The Buildroot image's `S50tailscaled` is a later, separate step.
   ```
 
 The on-board study check (plan
-`.claude/plans/2026-10-18-vocabulary-study-on-the-board.md`, Step 6) starts
+`docs/plans/2026-10-18-vocabulary-study-on-the-board.md`, Step 6) starts
 only after this, with the owner's go-ahead.
 
 ## Gate map
@@ -655,7 +655,7 @@ part are in [frdm-bench.md](frdm-bench.md); the `/tmp` demo below stays for
 short trials.
 
 **Panel UI demo (2026-10-18).** This is not gate evidence; the plan is
-`.claude/plans/2026-10-18-frdm-panel-ui-demo.md`. Raw records are in
+`docs/plans/2026-10-18-frdm-panel-ui-demo.md`. Raw records are in
 `hardware_tests/results/frdm/panel-demo-20261018T171850Z/`. The cross-built UI,
 supervisor and fake PIR ran from `/tmp` on the vendor image with weston
 stopped. The UI was rotated 180°. The owner confirmed Home, the vocabulary

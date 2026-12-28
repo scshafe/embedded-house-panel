@@ -29,8 +29,8 @@ sitting is the plan agreed on 2026-12-06 (comment on #104).
 | S3 | **Wiring photo (ARRIVAL-10)** | The PIR record | Photograph the three J18 wires. Also say whether the board was off while wiring the new PIR, and whether OUT was metered first. | none | [bring-up](operations/frdm-bringup.md), ARRIVAL-10 |
 | S4 | **Make the PIR permanent: writes 1 to 3** | A PIR that survives a reboot; wake from the PIR | Approved in principle 2026-12-06; give the go-ahead at the board. (1) one new file on the boot partition, (2) one trial boot with `setenv fdtfile imx8mp-frdm-bhp-panel.dtb` and no `saveenv`, wave at the sensor, (3) `saveenv` only if the trial is good. Two reboots; be ready to power-cycle if the panel stays dark. | S2 | [#104 comment](https://github.com/scshafe/embedded-house-panel/pull/104#issuecomment-7452920821), part (b) |
 | S5 | **Close the root console** | Any token or tailnet key on the board (ADR 0014) | Set a root password the agent never sees, then tell the agent "console closed". Command: `ssh -t root@192.168.50.15 passwd` (or `passwd` on the serial console). | none | [bench guide](operations/frdm-bench.md), step 1 |
-| S6 | **Microphone array check (FRDM-GATE-AUDIO)** | `AUDIO_CAPTURE_DEVICE` | Speak near the array while the agent runs `frdm_mic_capture.sh --duration-seconds 5 --source array`. The first run was silent. | none | `.claude/plans/2026-10-19-voice-take-capture.md` Step 4 |
-| S7 | **Weather check on the panel** | Closing the weather plan | The agent starts the demo with the live source; the owner makes the six checks listed in the plan. | S1 | `.claude/plans/2026-10-18-daily-weather-and-sun-times.md` Step 7 |
+| S6 | **Microphone array check (FRDM-GATE-AUDIO)** | `AUDIO_CAPTURE_DEVICE` | Speak near the array while the agent runs `frdm_mic_capture.sh --duration-seconds 5 --source array`. The first run was silent. | none | `docs/plans/2026-10-19-voice-take-capture.md` Step 4 |
+| S7 | **Weather check on the panel** | Closing the weather plan | The agent starts the demo with the live source; the owner makes the six checks listed in the plan. | S1 | `docs/plans/2026-10-18-daily-weather-and-sun-times.md` Step 7 |
 
 ## 2. The bench tier (ADR 0014)
 
@@ -50,8 +50,8 @@ Its install is written and merged but has never run on the board.
 | # | Step | Unblocks | What to do | Prereq | Source |
 |---|---|---|---|---|---|
 | A1 | **Spotify sign-in and token (Parts 2 and 3)** | Music on the panel | Part 1 (app, client ID) is done. Part 2 signs in on the PC; Part 3 copies the token to the board in the same sitting. Then tell the agent "Spotify sign-in done". | S5, B2 | [Spotify setup](operations/spotify-owner-setup.md), Parts 2–3 |
-| A2 | **Voice-lab device approval** | Keeping voice takes | Approve the first device code on a phone, and confirm the approval on the panel. | B4 | `.claude/plans/2026-10-19-voice-lab-recorder-wire.md` Step 9 |
-| A3 | **Vocabulary live check** | The Lexinet release evidence | Say go, then confirm Lexinet logged a tagged-node success. | B4 | `.claude/plans/2026-10-18-vocabulary-study-on-the-board.md` Steps 5–6 |
+| A2 | **Voice-lab device approval** | Keeping voice takes | Approve the first device code on a phone, and confirm the approval on the panel. | B4 | `docs/plans/2026-10-19-voice-lab-recorder-wire.md` Step 9 |
+| A3 | **Vocabulary live check** | The Lexinet release evidence | Say go, then confirm Lexinet logged a tagged-node success. | B4 | `docs/plans/2026-10-18-vocabulary-study-on-the-board.md` Steps 5–6 |
 
 ## 4. Decisions
 
@@ -71,7 +71,7 @@ Its install is written and merged but has never run on the board.
 | U2 | **An inline USB-C PD meter for J2** | The power records (FRDM-GATE-POWER) | none | same |
 | U3 | **Gate-board parts and the DMA45-8 speaker** | The mirror unit | none | [speaker and gate](hardware/mirror-unit-speaker-and-gate.md), "Bill of materials" |
 | U4 | **Build the gate board on perfboard**, then the Step 3 bench checks | The mirror unit; KiCad layout later | U3 | same, "Build form" and "Step 3 bench checks" |
-| U5 | **[Plus5 fit check](hardware/mirror-unit-print.md):** PETG templates and calipers, then print and assemble | The enclosure | none | `.claude/plans/2026-10-20-mirror-unit-fit-check-enclosure.md` Steps 5–6 |
+| U5 | **[Plus5 fit check](hardware/mirror-unit-print.md):** PETG templates and calipers, then print and assemble | The enclosure | none | `docs/plans/2026-10-20-mirror-unit-fit-check-enclosure.md` Steps 5–6 |
 
 ## 6. On the PC
 
@@ -92,7 +92,7 @@ is lost, not because they can start.
 - **Mirror packaging sittings:** recording at the mirror, suspend with every part attached, mounting.
 
 Commands for all five: [bring-up](operations/frdm-bringup.md), "Board-arrival checklist";
-`.claude/plans/2026-10-11-mirror-unit-packaging.md`.
+`docs/plans/2026-10-11-mirror-unit-packaging.md`.
 
 ## Recently done
 

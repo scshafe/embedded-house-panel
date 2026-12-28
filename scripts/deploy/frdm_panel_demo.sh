@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds and runs the FRDM panel UI demo (.claude/plans/2026-10-18-frdm-panel-ui-demo.md).
+# Builds and runs the FRDM panel UI demo (docs/plans/2026-10-18-frdm-panel-ui-demo.md).
 # Inputs: build | start 0|180 [--study-config FILE] [--voice-lab-config FILE] |
 #   status | presence 0|1 | scenario NAME | screenshot NAME | backlight-samples N |
 #   restart-ui | stop, then optional --execute.

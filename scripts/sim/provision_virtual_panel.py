@@ -34,7 +34,7 @@ def main():
     archive=SIM/'source.tar.gz'
     with tarfile.open(archive,'w:gz') as output:
         for name in sorted(set(paths)):
-            if not name or name.startswith('.claude/') or not (ROOT/name).exists():continue
+            if not name or name.startswith(('.agents/', 'docs/plans/')) or not (ROOT/name).exists():continue
             output.add(ROOT/name,arcname=name,recursive=False)
     emit('guest_source_archived',release_id=release,sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
     ssh=['ssh',*ssh_arguments(args.ssh_port),'paneladmin@127.0.0.1']

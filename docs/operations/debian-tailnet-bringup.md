@@ -80,7 +80,7 @@ Buildroot image works.
 ## Non-negotiable safety and secret rules
 
 1. Do not begin this runbook until Step 2 of the
-   [hardware baseline plan](../../.claude/plans/2026-08-05-beaglebone-hardware-baseline.md)
+   [hardware baseline plan](../../docs/plans/2026-08-05-beaglebone-hardware-baseline.md)
    has inventoried, imaged, and hashed the installed eMMC. That plan currently
    records the required evidence gate, not an executable block-device imaging
    procedure. Stop until the observed board identity supports a separately

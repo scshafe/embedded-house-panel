@@ -74,8 +74,8 @@ disagree.
 
 ## References
 
-- [Pre-board completion plan](../../.claude/plans/2026-09-25-pre-board-completion.md)
-- [Lexinet study integration plan, Step 5](../../.claude/plans/2026-08-05-lexinet-study-integration.md)
+- [Pre-board completion plan](../../docs/plans/2026-09-25-pre-board-completion.md)
+- [Lexinet study integration plan, Step 5](../../docs/plans/2026-08-05-lexinet-study-integration.md)
 - [Lexinet consumer contract](../interfaces/lexinet-contract.md)
 - [FRDM platform](0008-adopt-frdm-imx8mplus-and-waveshare-7-inch-dsi-development-platform.md)
 - [Virtual panel target](0009-add-an-isolated-virtual-panel-target.md)

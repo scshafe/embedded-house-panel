@@ -1,6 +1,6 @@
 # Virtual panel operations
 
-These tools implement ADR 0009 and the [virtual-panel plan](../../.claude/plans/2026-09-25-virtual-panel.md).
+These tools implement ADR 0009 and the [virtual-panel plan](../../docs/plans/2026-09-25-virtual-panel.md).
 Every result is `simulation_not_hardware_evidence`. They never enable production
 services or change the active FRDM profile. All runtime files live in `.build/`.
 

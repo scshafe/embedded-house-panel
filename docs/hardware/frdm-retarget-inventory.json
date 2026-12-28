@@ -8,7 +8,8 @@
     "included": "code, config, scripts, build files, Buildroot external tree, init scripts, deploy scripts, hardware_tests, verification scripts",
     "excluded": [
       "docs/**",
-      ".claude/**",
+      ".agents/**",
+      "docs/plans/**",
       "hardware_tests/tests/fixtures/**",
       ".build/**",
       ".git/**"
@@ -1978,7 +1979,7 @@
         {
           "line": 18,
           "token": "beaglebone-hardware-baseline",
-          "quote": ".claude/plans/2026-08-05-beaglebone-hardware-baseline.md",
+          "quote": "docs/plans/2026-08-05-beaglebone-hardware-baseline.md",
           "classification": "bbb_history",
           "reason": "Requires the BBB hardware-baseline plan; keep as history."
         },
@@ -2267,7 +2268,7 @@
         {
           "line": 194,
           "token": "BeagleBone hardware baseline plan",
-          "quote": "[BeagleBone hardware baseline plan](.claude/plans/2026-08-05-beaglebone-hardware-baseline.md).",
+          "quote": "[BeagleBone hardware baseline plan](docs/plans/2026-08-05-beaglebone-hardware-baseline.md).",
           "classification": "retarget",
           "reason": "Names the BBB baseline plan as the complete executable sequence."
         },

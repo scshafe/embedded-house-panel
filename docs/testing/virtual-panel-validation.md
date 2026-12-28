@@ -43,7 +43,7 @@ contact sheets are generated artifacts, with scenario names and full-size links
 in their HTML companions. The JSON reports retain each outcome and its evidence
 label. TLS keys, VM disks, SSH identity, study cache and logs remain ignored.
 
-The scoped [virtual-panel plan](../../.claude/plans/2026-09-25-virtual-panel.md)
+The scoped [virtual-panel plan](../../docs/plans/2026-09-25-virtual-panel.md)
 records completion. Broader original roadmap milestones remain open where they
 require real Lexinet deployment, product decisions or hardware. The implemented
 host paths include durable initial-session creation and retry identities, atomic

@@ -5,7 +5,7 @@
 **Status (2026-10-19):** voice-lab's `corpus-client.v1` bundle is pinned here
 for the recorder (issue #23). The bundle is voice-lab's D-056 step 5
 (voice-lab#108, #109). The panel's take package, intake and decisions are
-the [recorder wire plan](../../.claude/plans/2026-10-19-voice-lab-recorder-wire.md);
+the [recorder wire plan](../../docs/plans/2026-10-19-voice-lab-recorder-wire.md);
 none of them runs against the PC until the board is on the tailnet.
 
 **Amended 2026-10-20:** repinned from `8f51656` to `ed0e891`, voice-lab#113's

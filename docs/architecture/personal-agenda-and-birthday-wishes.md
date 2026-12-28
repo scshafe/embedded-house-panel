@@ -1077,7 +1077,7 @@ implementation.
   diagnostic archives.
 
 The first executable tranche is
-[the personal-agenda feasibility plan](../../.claude/plans/2026-08-05-personal-agenda-feasibility.md).
+[the personal-agenda feasibility plan](../../docs/plans/2026-08-05-personal-agenda-feasibility.md).
 
 ## Primary references
 

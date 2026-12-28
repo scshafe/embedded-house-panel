@@ -9,7 +9,7 @@ schematic ([J18 pins for the PIR](#j18-pins-for-the-pir)): the wake input is
 J18 pin 12 in a 3.3 V bank, so the diode and R4 stay and the divider is
 dropped. This document chooses the
 speaker (requirement R5) and designs the privacy/presence gate board (step 3) of
-the [mirror-unit packaging plan](../../.claude/plans/2026-10-11-mirror-unit-packaging.md).
+the [mirror-unit packaging plan](../../docs/plans/2026-10-11-mirror-unit-packaging.md).
 Every value comes from a vendor datasheet or is marked as a design value, an
 inference, or **provisional**. Provisional values wait for:
 - the PIR meter confirmation (ARRIVAL-08 in the [bring-up](../operations/frdm-bringup.md));

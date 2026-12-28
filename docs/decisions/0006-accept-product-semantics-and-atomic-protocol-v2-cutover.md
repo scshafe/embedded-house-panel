@@ -124,7 +124,7 @@ every approval boundary recorded by that plan.
 
 ## References
 
-- [End-to-end development roadmap](../../.claude/plans/2026-08-05-end-to-end-development-roadmap.md)
+- [End-to-end development roadmap](../../docs/plans/2026-08-05-end-to-end-development-roadmap.md)
 - [Lexinet study integration](../architecture/lexinet-study-integration.md)
 - [Spoken command distinctiveness](../architecture/spoken-command-distinctiveness.md)
 - [Personal agenda and birthday wishes](../architecture/personal-agenda-and-birthday-wishes.md)

@@ -14,10 +14,10 @@ TRACE_ID=$(bhp_new_trace_id)
 
 required_documents="
 README.md
-.claude/plans/2026-08-05-end-to-end-development-roadmap.md
-.claude/plans/2026-08-05-beaglebone-hardware-baseline.md
-.claude/plans/2026-08-05-lexinet-study-integration.md
-.claude/plans/2026-08-05-personal-agenda-feasibility.md
+docs/plans/2026-08-05-end-to-end-development-roadmap.md
+docs/plans/2026-08-05-beaglebone-hardware-baseline.md
+docs/plans/2026-08-05-lexinet-study-integration.md
+docs/plans/2026-08-05-personal-agenda-feasibility.md
 docs/architecture/system-architecture.md
 docs/architecture/application-capability-ownership.md
 docs/architecture/power-domain-architecture.md
@@ -54,7 +54,7 @@ bug_reporter/README.md
 report_inbox/README.md
 weather_panel/README.md
 docs/operations/bug-report-inbox-setup.md
-.claude/plans/2026-09-25-frdm-hardware-baseline.md
+docs/plans/2026-09-25-frdm-hardware-baseline.md
 docs/research/gui-strategies.md
 docs/research/sleep-wake-strategies.md
 docs/research/compute-platform-assessment.md
@@ -598,8 +598,8 @@ for policy_contract in \
   docs/architecture/application-capability-ownership.md \
   docs/architecture/lexinet-study-integration.md \
   docs/security/threat-model.md \
-  .claude/plans/2026-08-05-lexinet-study-integration.md \
-  .claude/plans/2026-08-05-end-to-end-development-roadmap.md; do
+  docs/plans/2026-08-05-lexinet-study-integration.md \
+  docs/plans/2026-08-05-end-to-end-development-roadmap.md; do
   rg --ignore-case --fixed-strings -- 'recognition-policy artifact' \
     "$PROJECT_ROOT/$policy_contract" >/dev/null || {
     bhp_fail VERIFY_DOCS.RECOGNITION_POLICY_CONTRACT_INCOMPLETE \
@@ -612,8 +612,8 @@ for effect_contract in \
   docs/architecture/spoken-command-distinctiveness.md \
   docs/architecture/lexinet-study-integration.md \
   docs/security/threat-model.md \
-  .claude/plans/2026-08-05-lexinet-study-integration.md \
-  .claude/plans/2026-08-05-end-to-end-development-roadmap.md; do
+  docs/plans/2026-08-05-lexinet-study-integration.md \
+  docs/plans/2026-08-05-end-to-end-development-roadmap.md; do
   rg --fixed-strings -- 'bounded_learning_observation' \
     "$PROJECT_ROOT/$effect_contract" >/dev/null || {
     bhp_fail VERIFY_DOCS.VOICE_EFFECT_CONTRACT_INCOMPLETE \
@@ -645,13 +645,13 @@ require_voice_evidence_phrase \
 require_voice_evidence_phrase docs/security/threat-model.md \
   'single-use held-out selection plus untouched confirmation evidence'
 require_voice_evidence_phrase \
-  .claude/plans/2026-08-05-lexinet-study-integration.md \
+  docs/plans/2026-08-05-lexinet-study-integration.md \
   'single-use comparison/selection'
 require_voice_evidence_phrase \
-  .claude/plans/2026-08-05-lexinet-study-integration.md \
+  docs/plans/2026-08-05-lexinet-study-integration.md \
   'untouched final-confirmation manifests'
 require_voice_evidence_phrase \
-  .claude/plans/2026-08-05-end-to-end-development-roadmap.md \
+  docs/plans/2026-08-05-end-to-end-development-roadmap.md \
   'single-use selection, and untouched confirmation splits'
 
 for lexinet_rating_phrase in \
@@ -691,7 +691,7 @@ for agenda_intent_id in agenda.prepare_wish agenda.stop_wish_recording; do
 done
 
 if rg --fixed-strings -- 'birthday_wish.prepare' "$PROJECT_ROOT/docs" \
-  "$PROJECT_ROOT/.claude/plans" >/dev/null; then
+  "$PROJECT_ROOT/docs/plans" >/dev/null; then
   bhp_fail VERIFY_DOCS.STALE_AGENDA_INTENT_ID \
     'birthday_wish.prepare must use the canonical agenda.prepare_wish ID' \
     "$TRACE_ID"
@@ -702,7 +702,7 @@ for obsolete_voice_contract in \
   'same three-command corpus' \
   "grammar matching for \`Lexi (flip|next|back)\`"; do
   if rg --fixed-strings -- "$obsolete_voice_contract" "$PROJECT_ROOT/docs" \
-    "$PROJECT_ROOT/.claude/plans" >/dev/null; then
+    "$PROJECT_ROOT/docs/plans" >/dev/null; then
     bhp_fail VERIFY_DOCS.OBSOLETE_VOICE_CONTRACT_ACTIVE \
       "$obsolete_voice_contract" "$TRACE_ID"
     exit 1
@@ -716,7 +716,7 @@ for stale_study_contract in \
   'per-profile event high-water ordinal' \
   'per-profile event ordinal'; do
   if rg --fixed-strings -- "$stale_study_contract" "$PROJECT_ROOT/docs" \
-    "$PROJECT_ROOT/.claude/plans" >/dev/null; then
+    "$PROJECT_ROOT/docs/plans" >/dev/null; then
     bhp_fail VERIFY_DOCS.STALE_STUDY_CONTRACT_ACTIVE \
       "$stale_study_contract" "$TRACE_ID"
     exit 1

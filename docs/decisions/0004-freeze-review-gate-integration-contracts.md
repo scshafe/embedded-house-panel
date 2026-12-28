@@ -130,8 +130,8 @@ must defer to panel policy for current grace behavior.
 
 ## References
 
-- [Review amendment plan](../../.claude/plans/2026-08-06-review-amendments.md)
-- [End-to-end development roadmap](../../.claude/plans/2026-08-05-end-to-end-development-roadmap.md)
+- [Review amendment plan](../../docs/plans/2026-08-06-review-amendments.md)
+- [End-to-end development roadmap](../../docs/plans/2026-08-05-end-to-end-development-roadmap.md)
 - [Panel mode protocol](../interfaces/panel-mode-protocol.md)
 - [Panel policy](../behavior/panel-policy.md)
 - [Application capability ownership](../architecture/application-capability-ownership.md)

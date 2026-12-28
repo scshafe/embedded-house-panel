@@ -3,7 +3,7 @@
 The canonical record is
 [`pre-board-completion-validation.json`](pre-board-completion-validation.json).
 It covers the Linux-side work on plan
-[Steps 4–15](../../.claude/plans/2026-09-25-pre-board-completion.md), done on
+[Steps 4–15](../../docs/plans/2026-09-25-pre-board-completion.md), done on
 2026-09-26 in a cloud session linked to the Mac repository. The commits reached
 the Mac as git bundles; nothing was pushed. Every result is
 `simulation_not_hardware_evidence`. No real-Tailnet or FRDM hardware evidence

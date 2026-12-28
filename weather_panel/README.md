@@ -6,7 +6,7 @@ The Home bar's daily forecast, the sun times and the weather menu's
 settings.
 - **The decision:**
   [ADR 0015](../docs/decisions/0015-use-open-meteo-and-ip-geolocation-for-the-daily-forecast.md).
-- **The plan:** `.claude/plans/2026-10-18-daily-weather-and-sun-times.md`.
+- **The plan:** `docs/plans/2026-10-18-daily-weather-and-sun-times.md`.
 - **Where it sits:** a feature domain beneath `panel_ui`, beside
   `vocabulary_panel`. It runs inside the UI process, off the LVGL thread.
 

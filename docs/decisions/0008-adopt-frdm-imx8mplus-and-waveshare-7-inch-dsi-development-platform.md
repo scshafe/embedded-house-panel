@@ -94,7 +94,7 @@ the variant before paying.
 
 - ADR 0003's decision to characterize the Black before buying a replacement is
   superseded. Its platform ranking and measurement contract remain in force.
-- The [BeagleBone hardware baseline plan](../../.claude/plans/2026-08-05-beaglebone-hardware-baseline.md)
+- The [BeagleBone hardware baseline plan](../../docs/plans/2026-08-05-beaglebone-hardware-baseline.md)
   cannot execute on this assembly. An FRDM hardware baseline plan should replace
   it, reusing its evidence discipline and observation contract.
 - The Black-specific Buildroot defconfigs, the AM335x DeepSleep0 research, the
@@ -127,7 +127,7 @@ six gates are unchanged. No gate is closed; the gate list is also the vocabulary
 for `UNMEASURED:<gate>` placeholders in `config/boards/frdm-imx8mp.env`.
 
 **Amended 2026-09-25:** the replacement plan now exists
-([FRDM hardware baseline plan](../../.claude/plans/2026-09-25-frdm-hardware-baseline.md)),
+([FRDM hardware baseline plan](../../docs/plans/2026-09-25-frdm-hardware-baseline.md)),
 with one evidence script per gate in `hardware_tests/frdm/` and the ordered
 board-arrival checklist in
 [FRDM bring-up](../operations/frdm-bringup.md). The retarget also surfaced a

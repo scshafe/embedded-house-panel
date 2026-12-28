@@ -6,7 +6,7 @@ Status: written 2026-10-10 and **never run**. Each step that changes the board
 is owner-gated (`dev.toml [hardware] owner_gated`: flashing, writing its storage,
 changing the boot switch, power-cycling). This page meets the baseline plan's
 Step 2 requirement that the `uuu -b emmc_all` restore path be documented
-([plan](../../.claude/plans/2026-09-25-frdm-hardware-baseline.md)). A
+([plan](../../docs/plans/2026-09-25-frdm-hardware-baseline.md)). A
 rehearsal (R1–R3) checks the backup on the PC without touching the board.
 
 ## The backup

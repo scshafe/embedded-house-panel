@@ -6,7 +6,7 @@
 was measured. Its job is to show what binds, folds or misses on the real
 parts, not to be the finished case. The layout, the harness and the caliper
 list are in [mirror-unit-layout.md](mirror-unit-layout.md); the plan is the
-[fit-check enclosure plan](../../.claude/plans/2026-10-20-mirror-unit-fit-check-enclosure.md).
+[fit-check enclosure plan](../../docs/plans/2026-10-20-mirror-unit-fit-check-enclosure.md).
 
 ## Getting the files
 

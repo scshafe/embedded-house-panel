@@ -7,7 +7,7 @@ symbol and the command or procedure that owns its proof.
 ## Active-item rule
 
 `scripts/verification/check_plan_verification_map.py` discovers every
-`Verify:` block in every Markdown plan below `.claude/plans/`. A completed
+`Verify:` block in every Markdown plan below `docs/plans/`. A completed
 checkbox does not retire its verification obligation. Only text enclosed in
 the repository's `~~strikethrough~~` amendment notation is inactive.
 

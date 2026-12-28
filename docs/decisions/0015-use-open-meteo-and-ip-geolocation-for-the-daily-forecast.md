@@ -3,7 +3,7 @@
 # ADR 0015: Use Open-Meteo and an IP-Geolocation Service for the Daily Forecast
 
 **Status:** accepted. The owner accepted the five recommended answers of the
-weather plan (`.claude/plans/2026-10-18-daily-weather-and-sun-times.md`,
+weather plan (`docs/plans/2026-10-18-daily-weather-and-sun-times.md`,
 "Owner decisions") on 2026-11-10, relayed by the oversight session.
 
 **Date:** 2026-11-10

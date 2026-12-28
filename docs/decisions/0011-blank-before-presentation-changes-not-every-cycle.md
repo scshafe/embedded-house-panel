@@ -74,8 +74,8 @@ may not span a lifecycle acknowledgement.
 
 ## References
 
-- [Plan](../../.claude/plans/2026-10-18-supervisor-steady-state-blank.md)
-- [FRDM panel UI demo plan](../../.claude/plans/2026-10-18-frdm-panel-ui-demo.md)
+- [Plan](../../docs/plans/2026-10-18-supervisor-steady-state-blank.md)
+- [FRDM panel UI demo plan](../../docs/plans/2026-10-18-frdm-panel-ui-demo.md)
 - [ADR 0004](0004-freeze-review-gate-integration-contracts.md)
 - [Panel policy](../behavior/panel-policy.md)
 - [panel_supervisor README](../../panel_supervisor/README.md)

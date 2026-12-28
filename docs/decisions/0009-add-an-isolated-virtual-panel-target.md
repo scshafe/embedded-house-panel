@@ -58,7 +58,7 @@ boundary without changing the hardware evidence contract.
 
 ## References
 
-- [Virtual-panel plan](../../.claude/plans/2026-09-25-virtual-panel.md)
+- [Virtual-panel plan](../../docs/plans/2026-09-25-virtual-panel.md)
 - [Capability ownership](../architecture/application-capability-ownership.md)
 - [Touch provenance](0005-validate-touch-provenance-at-capability-holders.md)
 - [Protocol commitments](0007-validate-complete-protocol-v2-commitments.md)

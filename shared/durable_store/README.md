@@ -1,7 +1,7 @@
 # Shared durable store and outbox mechanics
 
 Added 2026-10-19 for issue #23
-([recorder groundwork plan](../../.claude/plans/2026-10-19-voice-lab-recorder-groundwork.md),
+([recorder groundwork plan](../../docs/plans/2026-10-19-voice-lab-recorder-groundwork.md),
 Step 3). Three mechanisms the panel's outboxes share. What to store, what to
 send, credentials and retry policy stay with each domain.
 

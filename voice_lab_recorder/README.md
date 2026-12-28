@@ -2,8 +2,8 @@
 
 The panel app that records takes for voice-lab's training corpus (issue #23).
 Its plans are the
-[recorder groundwork plan](../.claude/plans/2026-10-19-voice-lab-recorder-groundwork.md)
-(done) and the [recorder wire plan](../.claude/plans/2026-10-19-voice-lab-recorder-wire.md).
+[recorder groundwork plan](../docs/plans/2026-10-19-voice-lab-recorder-groundwork.md)
+(done) and the [recorder wire plan](../docs/plans/2026-10-19-voice-lab-recorder-wire.md).
 
 ## voice-lab's contract
 
