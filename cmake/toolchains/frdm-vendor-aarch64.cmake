@@ -1,6 +1,6 @@
 # Clang cross toolchain for programs that run on the FRDM board's NXP vendor
 # image (6.18-wrynose, glibc 2.43), as in the panel UI demo plan
-# (.claude/plans/2026-10-18-frdm-panel-ui-demo.md). It is not the project image
+# (docs/plans/2026-10-18-frdm-panel-ui-demo.md). It is not the project image
 # toolchain (buildroot-aarch64.cmake) and builds no image artifacts.
 #
 # Sysroot: scripts/build/frdm_vendor_sysroot.sh --execute (Debian trixie arm64,

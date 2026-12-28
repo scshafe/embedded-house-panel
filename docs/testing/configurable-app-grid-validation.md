@@ -1,7 +1,7 @@
 # Configurable Home grid validation
 
 This follow-up preserves the approved Home presentation and makes its app tiles
-configuration-driven. See the [plan](../../.claude/plans/2026-09-26-configurable-app-grid.md)
+configuration-driven. See the [plan](../../docs/plans/2026-09-26-configurable-app-grid.md)
 and [extension guide](../../panel_ui/README.md#configuring-and-extending-home).
 The startup catalog controls order, visibility, labels, icon style/color and
 1–4 columns by 1–2 rows. Overflow creates pages; returning Home retains the page.

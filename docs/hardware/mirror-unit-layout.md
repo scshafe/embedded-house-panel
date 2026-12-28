@@ -4,7 +4,7 @@
 
 **Status (2026-10-20):** the fit-check design, from vendor data and estimates;
 nothing on this page is measured yet. It is the "schematic" for cables and
-fit that the [fit-check enclosure plan](../../.claude/plans/2026-10-20-mirror-unit-fit-check-enclosure.md)
+fit that the [fit-check enclosure plan](../../docs/plans/2026-10-20-mirror-unit-fit-check-enclosure.md)
 asks for: where every part sits, which connector every cable joins, how each
 cable is routed and bent, and which numbers still need calipers.
 
@@ -33,7 +33,7 @@ glass is the plane of the shell's back face.
 The board's height comes from one constraint: J15 must sit level with the
 panel's DSI connector, because a flex cable bends only about its width and
 must never twist or fold. The rest follows from that; the
-[plan's Decision 7](../../.claude/plans/2026-10-20-mirror-unit-fit-check-enclosure.md#decisions)
+[plan's Decision 7](../../docs/plans/2026-10-20-mirror-unit-fit-check-enclosure.md#decisions)
 gives the reasoning.
 
 - **Outline:** 198.8 × 216.4 × 50 mm (W × H × D), plus the mirror mounting

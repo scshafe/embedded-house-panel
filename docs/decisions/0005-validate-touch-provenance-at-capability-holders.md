@@ -262,7 +262,7 @@ validation remains mandatory; the two-phase static gate does not replace it.
 ## References
 
 - [ADR 0004: Freeze Review-Gate Integration Contracts](0004-freeze-review-gate-integration-contracts.md)
-- [Review amendment plan](../../.claude/plans/2026-08-06-review-amendments.md)
+- [Review amendment plan](../../docs/plans/2026-08-06-review-amendments.md)
 - [Panel mode protocol](../interfaces/panel-mode-protocol.md)
 - [Application capability ownership](../architecture/application-capability-ownership.md)
 - [Spoken command distinctiveness](../architecture/spoken-command-distinctiveness.md)

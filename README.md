@@ -38,16 +38,16 @@ real-provider and hardware evidence.
 ## Development roadmap
 
 The
-[end-to-end development roadmap](.claude/plans/2026-08-05-end-to-end-development-roadmap.md)
+[end-to-end development roadmap](docs/plans/2026-08-05-end-to-end-development-roadmap.md)
 is the program-ordering authority. It shows which work can proceed immediately
 on host machines, where the Lexinet and Mac-companion lanes can run in parallel,
 and the evidence gates that begin when the development hardware arrives. The detailed
-[Lexinet integration](.claude/plans/2026-08-05-lexinet-study-integration.md),
-[personal-agenda feasibility](.claude/plans/2026-08-05-personal-agenda-feasibility.md),
+[Lexinet integration](docs/plans/2026-08-05-lexinet-study-integration.md),
+[personal-agenda feasibility](docs/plans/2026-08-05-personal-agenda-feasibility.md),
 and
-[BeagleBone hardware baseline](.claude/plans/2026-08-05-beaglebone-hardware-baseline.md)
+[BeagleBone hardware baseline](docs/plans/2026-08-05-beaglebone-hardware-baseline.md)
 plans remain authoritative inside their work streams; the
-[FRDM hardware baseline](.claude/plans/2026-09-25-frdm-hardware-baseline.md)
+[FRDM hardware baseline](docs/plans/2026-09-25-frdm-hardware-baseline.md)
 plan replaces the BeagleBone one for hardware work.
 
 The software lane now exercises study and offline behavior beneath the neutral
@@ -234,8 +234,8 @@ The project image waits for the measured PIR pin and the NXP firmware license
 decision.
 
 The complete executable sequence is the
-~~[BeagleBone hardware baseline plan](.claude/plans/2026-08-05-beaglebone-hardware-baseline.md).~~
-[FRDM hardware baseline plan](.claude/plans/2026-09-25-frdm-hardware-baseline.md).
+~~[BeagleBone hardware baseline plan](docs/plans/2026-08-05-beaglebone-hardware-baseline.md).~~
+[FRDM hardware baseline plan](docs/plans/2026-09-25-frdm-hardware-baseline.md).
 
 **Amended 2026-08-07:** reconciled the proposed convergence sketch with ADR
 0005's supervisor-observed touch provenance and capability-holder validation.
@@ -263,11 +263,11 @@ Everything waiting on the owner, with what to do and what it unblocks, is in
   future product may add an always-on MCU and full application-domain power-off.
 - Real Lexinet Tailnet deployment evidence, the panel Tailscale packaging
   choice, credentials, and production integration/packaging work in its
-  [cross-repository plan](.claude/plans/2026-08-05-lexinet-study-integration.md).
+  [cross-repository plan](docs/plans/2026-08-05-lexinet-study-integration.md).
 - Personal-agenda feasibility Step 1 review, feasibility measurement, and
   implementation of the accepted personal-agenda/Mac-companion boundary under
   its
-  [feasibility plan](.claude/plans/2026-08-05-personal-agenda-feasibility.md);
+  [feasibility plan](docs/plans/2026-08-05-personal-agenda-feasibility.md);
   especially `AGENDA-011`, Messages automation, local transcription, and real
   recipient confirmation beyond the synthetic shared-shell surfaces.
 - Local STT/gesture scope, microphone/camera hardware privacy controls,

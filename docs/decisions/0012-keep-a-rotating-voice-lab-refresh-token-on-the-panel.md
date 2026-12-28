@@ -120,6 +120,6 @@ enrolled yet.
 ## References
 
 - Issue #23 and the voice-lab D-056 summary posted there (2026-10-19)
-- [Recorder groundwork plan](../../.claude/plans/2026-10-19-voice-lab-recorder-groundwork.md), Steps 5 and 7
+- [Recorder groundwork plan](../../docs/plans/2026-10-19-voice-lab-recorder-groundwork.md), Steps 5 and 7
 - [Security and trust map](../security/threat-model.md)
 - [ADR 0010](0010-use-node-capability-identity-and-pinned-official-tailscale-on-the-panel.md)

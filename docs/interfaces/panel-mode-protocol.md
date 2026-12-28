@@ -210,7 +210,7 @@ atomic replacement boundary explicit.
 `diagnostic`.~~ The version 1 publisher emits `vocabulary`, `night_red`,
 `suspended`, or `diagnostic`. The complete version 2 lifecycle set is
 `day_active`, `night_red`, `suspended`, and `diagnostic`, as required by roadmap
-Step 2 (`.claude/plans/2026-08-05-end-to-end-development-roadmap.md`).
+Step 2 (`docs/plans/2026-08-05-end-to-end-development-roadmap.md`).
 `day_active` is feature-neutral: `panel_ui`, not `panel_supervisor`, chooses the
 daytime surface. Unknown values or protocol versions are hard errors; the UI
 must blank rather than guess.

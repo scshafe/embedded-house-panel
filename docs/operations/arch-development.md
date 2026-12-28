@@ -167,11 +167,11 @@ Read these first in the new session:
 1. `AGENTS.md` and [the ADR registry](../decisions/README.md), particularly ADRs
    0005–0010 for touch, lifecycle, simulation and Tailnet choices.
 2. [Latest pre-board validation](../testing/pre-board-completion-validation.md)
-   and [the pre-board plan](../../.claude/plans/2026-09-25-pre-board-completion.md).
+   and [the pre-board plan](../../docs/plans/2026-09-25-pre-board-completion.md).
    The cloud session implemented real Lexinet loopback tests, pinned Tailscale
    packaging, capture-closure enforcement and fault-matrix mapping. These are
    newer than the UI-only handoff.
-3. [The end-to-end roadmap](../../.claude/plans/2026-08-05-end-to-end-development-roadmap.md)
+3. [The end-to-end roadmap](../../docs/plans/2026-08-05-end-to-end-development-roadmap.md)
    and [FRDM arrival checklist](frdm-bringup.md).
 
 Next: establish the Arch baseline above, then inventory the received board and
@@ -207,7 +207,7 @@ action on Arch.
 The project now travels through GitHub. The Mac's migration folder retains Git
 bundles, checksums, a revision manifest and selected public review artifacts. `config/device.env`, tokens,
 private TLS/SSH keys, Tailnet state, VM disks, databases, build caches, machine
-logs and per-session `.claude/handoff.local.md` are excluded. Recreate local
+logs and per-session `.agents/handoff.local.md` are excluded. Recreate local
 configuration deliberately. Durable source/evidence summaries are committed;
 the old Mac's private/runtime files are preserved there and not deleted.
 

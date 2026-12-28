@@ -3,7 +3,7 @@
 This follow-up to `5171b65` implements the user's requested Home launcher,
 daytime menu bar and dim-red night screen. It is simulation evidence only.
 The implementation plan is
-[Panel Home and Reel Clock](../../.claude/plans/2026-09-26-panel-home-and-reel-clock.md).
+[Panel Home and Reel Clock](../../docs/plans/2026-09-26-panel-home-and-reel-clock.md).
 Machine-readable status and verification counts are in
 [home-reel-ui-validation.json](home-reel-ui-validation.json).
 

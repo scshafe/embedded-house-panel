@@ -405,9 +405,9 @@ hard parts every later platform still has:
 7. Use those results to set quantitative gates for the new-board bake-off.
 
 ~~The executable checklist is
-[the BeagleBone hardware baseline plan](../../.claude/plans/2026-08-05-beaglebone-hardware-baseline.md).~~
+[the BeagleBone hardware baseline plan](../../docs/plans/2026-08-05-beaglebone-hardware-baseline.md).~~
 The Black was lost (ADR 0008). The executable checklist is now
-[the FRDM hardware baseline plan](../../.claude/plans/2026-09-25-frdm-hardware-baseline.md),
+[the FRDM hardware baseline plan](../../docs/plans/2026-09-25-frdm-hardware-baseline.md),
 which applies the same steps and this observation contract to the i.MX 8M Plus
 baseline gates above.
 

@@ -3,7 +3,7 @@
 The panel's production `study.v1` client (`HttpLexinetClient`) and durable
 reducer (`FlashCardSession` with `FileStudyStore`) ran against a real Lexinet
 built from the pinned checkout, not the fixture server. See
-[pre-board plan Step 6](../../.claude/plans/2026-09-25-pre-board-completion.md)
+[pre-board plan Step 6](../../docs/plans/2026-09-25-pre-board-completion.md)
 and the [Lexinet consumer contract](../interfaces/lexinet-contract.md).
 
 - Lexinet `ce42272df315f357e10998dd48e9ffd1a935c2ff`, built with `go version go1.26.5 linux/amd64`.

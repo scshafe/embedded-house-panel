@@ -81,7 +81,7 @@ accepted. ADR 0006's atomic protocol-v2 cutover remains unchanged.
 
 - [ADR 0004: Freeze Review-Gate Integration Contracts](0004-freeze-review-gate-integration-contracts.md)
 - [ADR 0006: Accept Product Semantics and Atomic Protocol v2 Cutover](0006-accept-product-semantics-and-atomic-protocol-v2-cutover.md)
-- [End-to-end development roadmap](../../.claude/plans/2026-08-05-end-to-end-development-roadmap.md)
-- [Lexinet study integration plan](../../.claude/plans/2026-08-05-lexinet-study-integration.md)
+- [End-to-end development roadmap](../../docs/plans/2026-08-05-end-to-end-development-roadmap.md)
+- [Lexinet study integration plan](../../docs/plans/2026-08-05-lexinet-study-integration.md)
 - [Panel mode protocol](../interfaces/panel-mode-protocol.md)
 - [Threat model](../security/threat-model.md)

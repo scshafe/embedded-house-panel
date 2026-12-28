@@ -45,7 +45,7 @@ Step 6.
   - The README states: "Weather values are explicit fixtures, not a live
     forecast."
   - The weather provider and location were left as an open question
-    (`.claude/plans/2026-09-26-panel-home-and-reel-clock.md`).
+    (`docs/plans/2026-09-26-panel-home-and-reel-clock.md`).
 - **The HTTP pieces exist.**
   - `shared/http_runtime/` (libcurl) provides the process-wide HTTP runtime.
   - `vocabulary_panel/` shows the pattern for a UI-side feature domain: a

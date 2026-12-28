@@ -16,7 +16,7 @@ from typing import Iterable
 
 
 ERROR_PREFIX = "PLAN_VERIFICATION_MAP"
-LEXINET_PLAN = ".claude/plans/2026-08-05-lexinet-study-integration.md"
+LEXINET_PLAN = "docs/plans/2026-08-05-lexinet-study-integration.md"
 PROOF_KINDS = {"automated", "delegated", "hardware", "human", "integration"}
 PROOF_STATUSES = {"planned", "recorded"}
 COMMAND_SEPARATORS = {"&&", "||", ";", "|"}
@@ -101,13 +101,13 @@ def decompose_verify(plan: str, step: str, body: str) -> list[str]:
     """Split semantic items, with explicit granular rules for Lexinet 4 and 6."""
     default_items = split_outside_code(body, ";")
     if (
-        plan == ".claude/plans/2026-08-05-end-to-end-development-roadmap.md"
+        plan == "docs/plans/2026-08-05-end-to-end-development-roadmap.md"
         and step == "Step 12"
         and body.startswith("no stale or bright frame appears")
     ):
         return [normalize(item) for item in body.split(". ", 1)]
     if (
-        plan == ".claude/plans/2026-08-05-personal-agenda-feasibility.md"
+        plan == "docs/plans/2026-08-05-personal-agenda-feasibility.md"
         and step == "Step 5"
         and body.startswith("that a stop-phrase tail")
     ):
@@ -428,7 +428,7 @@ def main() -> int:
     args = parse_args()
     script_root = Path(__file__).resolve().parents[2]
     project_root = (args.project_root or script_root).resolve()
-    plans_dir = (args.plans_dir or project_root / ".claude/plans").resolve()
+    plans_dir = (args.plans_dir or project_root / "docs/plans").resolve()
     map_path = (
         args.map_path or project_root / "docs/testing/plan-step-verification-map.json"
     ).resolve()

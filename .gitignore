@@ -37,7 +37,7 @@ tailscaled.state
 /config/device.env
 
 # Per-session agent state
-.claude/*.local.md
+.agents/*.local.md
 
 # Editor and operating-system artifacts
 .DS_Store

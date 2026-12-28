@@ -133,7 +133,7 @@ def main() -> int:
             "--project-root",
             str(project_root),
             "--plans-dir",
-            str(project_root / ".claude/plans"),
+            str(project_root / "docs/plans"),
             "--dump-discovered",
         ],
         check=False,
@@ -143,7 +143,7 @@ def main() -> int:
     if discovered_result.returncode != 0:
         raise AssertionError(discovered_result.stderr)
     discovered = json.loads(discovered_result.stdout)
-    lexinet_plan = ".claude/plans/2026-08-05-lexinet-study-integration.md"
+    lexinet_plan = "docs/plans/2026-08-05-lexinet-study-integration.md"
     granular_counts = {
         step: sum(
             1

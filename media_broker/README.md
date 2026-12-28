@@ -25,7 +25,7 @@ unit's speaker before it reaches the array.
 
 **Amended 2026-10-19 (issue #22):** `media_broker/` now also holds the C++
 capture core for the real broker's `voice_take` purpose
-([voice-take capture plan](../.claude/plans/2026-10-19-voice-take-capture.md),
+([voice-take capture plan](../docs/plans/2026-10-19-voice-take-capture.md),
 Steps 2, 3 and 5):
 - `CaptureSource` is the one place audio enters. `FakeCaptureSource` is the
   deterministic host and simulator source, with injectable xruns, timestamp

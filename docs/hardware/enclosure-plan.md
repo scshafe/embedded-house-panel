@@ -23,7 +23,7 @@ A parameterized CAD model and printable files for:
 ## Owner requirements, 2026-10-11
 
 The owner added these on 2026-10-11. The
-[mirror-unit packaging plan](../../.claude/plans/2026-10-11-mirror-unit-packaging.md)
+[mirror-unit packaging plan](../../docs/plans/2026-10-11-mirror-unit-packaging.md)
 turns them and this page into a build sequence for the FRDM stage.
 
 - Voice is central: reliable speech pickup from a few feet in front of the
@@ -147,7 +147,7 @@ display's mechanical dimensions in text, so the measure-before-CAD rule still
 applies.
 
 **Amended 2026-10-20:** the owner asked for the printable case now, so the
-[fit-check enclosure plan](../../.claude/plans/2026-10-20-mirror-unit-fit-check-enclosure.md)
+[fit-check enclosure plan](../../docs/plans/2026-10-20-mirror-unit-fit-check-enclosure.md)
 designs from vendor data and estimates, each flagged, before the parts are
 measured. Its layout is in [mirror-unit-layout.md](mirror-unit-layout.md).
 It changes three things on this page:

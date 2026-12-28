@@ -3,7 +3,7 @@
 <!-- @canonical xvf3800-array-on-frdm -->
 
 **Status (2026-10-19):** measured on the vendor image over ssh, as part of the
-[voice-take capture plan](../../.claude/plans/2026-10-19-voice-take-capture.md),
+[voice-take capture plan](../../docs/plans/2026-10-19-voice-take-capture.md),
 Steps 1 and 3. Raw records are in the ignored
 `hardware_tests/results/frdm/gate-audio-array-20261019T202043Z/` and
 `hardware_tests/results/frdm/voice-take-20261019T203600Z/`. Nothing here is a

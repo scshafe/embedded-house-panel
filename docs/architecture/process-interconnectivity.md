@@ -132,7 +132,7 @@ redeems the broker's touch claims, with the wire format in
 `shared/media_window_protocol` (one session ID and a rising sequence per
 frame; a new session, a gap or a lost connection closes the window). The
 broker that uses it is the
-[voice-take capture plan](../../.claude/plans/2026-10-19-voice-take-capture.md)'s
+[voice-take capture plan](../../docs/plans/2026-10-19-voice-take-capture.md)'s
 Step 5.
 
 ~~The diagram's former `panel_ui`-owned touch edge left the UI able to author

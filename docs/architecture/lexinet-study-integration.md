@@ -1073,7 +1073,7 @@ product-contract amendment. A change that alters required `study.v1` fields or
 meaning requires a new protocol version and coordinated consumer update.
 
 The executable sequence is in
-[the Lexinet study integration plan](../../.claude/plans/2026-08-05-lexinet-study-integration.md).
+[the Lexinet study integration plan](../../docs/plans/2026-08-05-lexinet-study-integration.md).
 
 **Amended 2026-08-05:** the personal-agenda proposal changed the production
 presentation boundary from a vocabulary-owned executable to one neutral
